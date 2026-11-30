@@ -98,6 +98,7 @@ node ~/.claude/skills/taktline/taktline.mjs wip-set doing 3
 
 - **Product Goal und DoD gehören dem Team.** Schlag Formulierungen vor, setz sie aber nur mit ausdrücklicher Zustimmung. `dod-set` ersetzt die ganze Liste, also vorher mit `frame` lesen und unveränderte Punkte mitgeben.
 - WIP-Limits gibt es für `todo`, `doing` und `review`; `none` entfernt eines.
+- **`move` hält WIP-Limits ein.** Würde eine Karte das Limit der Zielspalte überschreiten, bricht `move` mit einer Meldung ab. Dann zuerst etwas fertig machen. `--over-limit` verschiebt trotzdem und warnt; nimm es nur, wenn der Nutzer das ausdrücklich will. Gezählt wird wie auf dem Board: Stories, einzelne Issues und Tasks ohne Story, keine Summary-Tasks. Tasks einer Story prüft `move` nicht. Ohne `TAKTLINE_URL` oder wenn Taktline nicht antwortet, verschiebt `move` mit einem Hinweis ohne Prüfung. `--dry-run` zeigt das Ergebnis unter `wip`.
 
 ## Risiken
 
@@ -145,7 +146,7 @@ node ~/.claude/skills/taktline/taktline.mjs task-add 42 --title "Datenmodell anl
 
 - **Höchstens ein Tag pro Task.** Über 8 Stunden schlägt die CLI vor aufzuteilen. Mach daraus mehrere kleinere Tasks.
 - Schlag die Zerlegung zuerst als Liste vor und leg die Tasks erst an, wenn der Nutzer zustimmt. Stunden schätzt das Team. Übernimm Zahlen des Nutzers, sonst lass `--hours` weg.
-- Tasks verschiebt `move` wie jede Karte. Sie erscheinen im Taskboard ihrer Story, nicht im Gantt.
+- Tasks verschiebt `move` wie jede Karte, ohne WIP-Limit. Sie erscheinen im Taskboard ihrer Story, nicht im Gantt.
 
 ## Projektstrukturplan (PSP)
 

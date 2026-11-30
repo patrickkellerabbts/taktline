@@ -33,6 +33,7 @@ import {
   sprintNumberOf,
   type BoardColumnId,
 } from '../src/lib/agile/board';
+import { WIP_COLUMNS, parseWipLimits } from '../src/lib/agile/flow-shared';
 import { buildStoryDescription, mergeCriteria } from '../src/lib/agile/story';
 import { buildPsp, pspOutline, type PspInput } from '../src/lib/psp';
 import { createElement } from 'react';
@@ -133,7 +134,10 @@ Schreiben (jeweils mit --dry-run, dann wird nichts geändert):
   update <iid> [--title <text>] [--description <text>] [--start <datum>] [--due <datum>]
          [--progress <0-100>] [--points <n>] [--parent <iid>]
          [--clear ${CLEARABLE.join(',')}]
-  move <iid> <spalte>
+  move <iid> <spalte> [--over-limit]
+                              prüft das WIP-Limit der Zielspalte (todo, doing, review) und bricht
+                              ab, wenn es überschritten würde; --over-limit verschiebt trotzdem.
+                              Tasks einer Story haben kein Limit. Ohne TAKTLINE_URL keine Prüfung.
   sprint <iid> <nr|none>
   dep-add <iid> --on <vorgänger-iid> [--type FS|SS|FF|SF] [--lag <tage>]
   dep-remove <iid> --on <vorgänger-iid>
@@ -326,6 +330,7 @@ async function main() {
     allowPositionals: true,
     options: {
       'dry-run': { type: 'boolean' },
+      'over-limit': { type: 'boolean' },
       state: { type: 'string' },
       column: { type: 'string' },
       sprint: { type: 'string' },
@@ -486,17 +491,65 @@ async function main() {
     (await client.Issues.show(iid, { projectId: project })) as unknown as Issue;
 
   /** Schreibt nur echte Änderungen, damit Wiederholungen nichts auslösen. */
-  const applyEdit = async (issue: Issue, payload: Record<string, unknown>) => {
+  const applyEdit = async (issue: Issue, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
     if (Object.keys(payload).length === 0) {
-      print({ project, changed: false, issue: summarize(issue) });
+      print({ project, changed: false, issue: summarize(issue), ...extra });
       return;
     }
     if (dryRun) {
-      print({ project, dryRun: true, iid: issue.iid, payload });
+      print({ project, dryRun: true, iid: issue.iid, payload, ...extra });
       return;
     }
     const updated = (await client.Issues.edit(project, issue.iid, payload)) as unknown as Issue;
-    print({ project, changed: true, issue: summarize(updated) });
+    print({ project, changed: true, issue: summarize(updated), ...extra });
+  };
+  /** IIDs der Tasks, die unter einer Story hängen. Die Hierarchie kennt nur GraphQL. */
+  const childTasks = async (iids: number[]): Promise<Set<number>> => {
+    const result = new Set<number>();
+    if (iids.length === 0) return result;
+    const path = await projectPath();
+    for (let i = 0; i < iids.length; i += 100) {
+      const chunk = iids.slice(i, i + 100).map(String);
+      const data = await graphql<{
+        project: { workItems: { nodes: Array<{ iid: string; widgets: Array<{ type: string; parent?: { iid: string } | null }> }> } };
+      }>(
+        `query($path: ID!, $iids: [String!]) { project(fullPath: $path) { workItems(iids: $iids, first: 100) { nodes { iid
+          widgets { type ... on WorkItemWidgetHierarchy { parent { iid } } } } } } }`,
+        { path, iids: chunk },
+      );
+      for (const node of data.project.workItems.nodes) {
+        if (node.widgets.some((w) => w.type === 'HIERARCHY' && w.parent)) result.add(Number(node.iid));
+      }
+    }
+    return result;
+  };
+  /**
+   * Karten in der Zielspalte, gezählt wie auf dem Web-Board: Stories, einzelne
+   * Issues und verwaiste Tasks, ohne Summary-Tasks und ohne Tasks einer Story.
+   * null = nichts zu prüfen. Fehlt Taktline, geht es mit einem Hinweis weiter.
+   */
+  const wipCheck = async (issue: Issue, target: BoardColumnId) => {
+    if (!WIP_COLUMNS.includes(target) || columnForIssue(issue.state, issue.labels) === target) return null;
+    // Wie im Web-Taskboard: Tasks einer Story haben kein Limit.
+    if (issue.issue_type === 'task' && (await childTasks([issue.iid])).has(issue.iid)) return null;
+    if (!taktlineUrl) {
+      console.error(`Hinweis: TAKTLINE_URL fehlt (Umgebung oder ${CONFIG_FILE}), das WIP-Limit wird nicht geprüft.`);
+      return null;
+    }
+    let limit: number | undefined;
+    try {
+      const frame = await taktline<{ wipLimits?: unknown }>('GET', `/api/agent/project?project=${encodeURIComponent(String(project))}`);
+      limit = parseWipLimits(frame.wipLimits)[target];
+    } catch (err) {
+      console.error(`Hinweis: WIP-Limits nicht lesbar, das Limit wird nicht geprüft (${(err as Error).message}).`);
+      return null;
+    }
+    if (limit === undefined) return null;
+    const inColumn = (await allIssues('opened')).filter(
+      (i) => i.iid !== issue.iid && !i.labels.includes(SUMMARY_LABEL) && columnForIssue(i.state, i.labels) === target,
+    );
+    const children = await childTasks(inColumn.filter((i) => i.issue_type === 'task').map((i) => i.iid));
+    return { column: target, cards: inColumn.filter((i) => !children.has(i.iid)).length + 1, limit };
   };
   const writeMeta = async (issue: Issue, meta: GanttMeta) => {
     const description = serializeGanttMeta(issue.description, meta);
@@ -938,7 +991,15 @@ async function main() {
       if (remove.length > 0) payload.removeLabels = remove.join(',');
       if (target === 'done' && issue.state !== 'closed') payload.stateEvent = 'close';
       if (target !== 'done' && issue.state === 'closed') payload.stateEvent = 'reopen';
-      await applyEdit(issue, payload);
+      const wip = await wipCheck(issue, target);
+      if (wip && wip.cards > wip.limit) {
+        const title = BOARD_COLUMNS.find((c) => c.id === target)?.title ?? target;
+        if (!values['over-limit']) {
+          fail(`WIP-Limit in „${title}“ erreicht (${wip.cards - 1}/${wip.limit}). Erst etwas fertig machen oder bewusst mit --over-limit verschieben.`);
+        }
+        console.error(`Warnung: WIP-Limit in „${title}“ überschritten (${wip.cards}/${wip.limit}), mit --over-limit bewusst übersteuert.`);
+      }
+      await applyEdit(issue, payload, wip ? { wip } : {});
       return;
     }
 
