@@ -212,7 +212,9 @@ node ~/.claude/skills/taktline/taktline.mjs move 42 doing --dry-run
 
 Alles, was nur in der Taktline-DB liegt, erreicht die CLI über die Agenten-API von Taktline: Sprints (`/api/agent/sprints`), Arbeitsjournal (`/api/agent/journal`), Scrum-Rahmen mit Product Goal, DoD, WIP-Limits, Velocity und Meilensteinen (`/api/agent/project`), Risiken (`/api/agent/risks`), Review und Retro (`/api/agent/retro`), Planning Poker (`/api/agent/poker`), die Gantt-Daten wie in der App (`/api/agent/gantt`, für `gantt --pdf`) sowie Berichte, Cumulative Flow und Audit-Log (`/api/agent/reports`). Retro, Poker und Auswertungen sind nur lesbar; Risiken lassen sich anlegen und bewerten, aber nicht löschen. Dort weist derselbe GitLab-Token den Agenten aus; Lesen braucht die Reporter-, Schreiben die Developer-Rolle im Projekt.
 
-Zugangsdaten stehen in `~/.config/taktline/agent.env` (`GITLAB_URL`, `GITLAB_TOKEN`, für das Arbeitsjournal auch `TAKTLINE_URL`). Das Zielprojekt kommt aus `GITLAB_PROJECT`, sonst aus `.taktline-project` im Repo (anlegen mit `link`), sonst aus einem Git-Remote auf dieser GitLab-Instanz. Ohne eindeutiges Projekt bricht die CLI ab.
+`move` liest dort auch die WIP-Limits und bricht ab, wenn die Zielspalte sie überschreiten würde (Übersteuern mit `--over-limit`). Die Web-App warnt beim Verschieben nur; Agenten sollen das Limit nicht still übergehen. Die Tests der CLI laufen mit `npm test` gegen einen nachgebauten GitLab- und Taktline-Server.
+
+Zugangsdaten stehen in `~/.config/taktline/agent.env` (`GITLAB_URL`, `GITLAB_TOKEN`, für das Arbeitsjournal und die WIP-Prüfung auch `TAKTLINE_URL`). Das Zielprojekt kommt aus `GITLAB_PROJECT`, sonst aus `.taktline-project` im Repo (anlegen mit `link`), sonst aus einem Git-Remote auf dieser GitLab-Instanz. Ohne eindeutiges Projekt bricht die CLI ab.
 
 ### Mit `glab` CLI
 

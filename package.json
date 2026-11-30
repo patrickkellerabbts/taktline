@@ -11,6 +11,7 @@
     "build": "next build",
     "start": "next start -p 3043",
     "lint": "eslint",
+    "test": "node --import tsx --test scripts/taktline-cli.test.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
