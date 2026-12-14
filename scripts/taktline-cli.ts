@@ -34,7 +34,7 @@ import {
   type BoardColumnId,
 } from '../src/lib/agile/board';
 import { WIP_COLUMNS, parseWipLimits } from '../src/lib/agile/flow-shared';
-import { buildStoryDescription, mergeCriteria } from '../src/lib/agile/story';
+import { buildStoryDescription, mergeCriteria, openDoneItems, parseStoryDescription } from '../src/lib/agile/story';
 import { buildPsp, pspOutline, type PspInput } from '../src/lib/psp';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -53,7 +53,7 @@ import {
 // Steht auch in summary-label.ts, das aber die DB mitbrächte.
 const SUMMARY_LABEL = 'gantt::summary';
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const CLEARABLE = ['start', 'due', 'progress', 'points', 'parent'] as const;
+const CLEARABLE = ['start', 'due', 'progress', 'points', 'parent', 'dod'] as const;
 const CONFIG_FILE = join(homedir(), '.config', 'taktline', 'agent.env');
 const PROJECT_FILE = '.taktline-project';
 
@@ -128,16 +128,21 @@ Lesen:
 
 Schreiben (jeweils mit --dry-run, dann wird nichts geändert):
   create --title <text> [--story] [--role <text> --goal <text> [--benefit <text>]]
-         [--criterion <text>]... [--description <text>] [--points <n>] [--progress <0-100>]
+         [--criterion <text>]... [--dod <text>]... [--description <text>] [--points <n>] [--progress <0-100>]
          [--start <datum> --due <datum>] [--parent <iid>] [--column <spalte>] [--sprint <nr>]
          [--label <name>]... [--assignee <user-id>]...
   update <iid> [--title <text>] [--description <text>] [--start <datum>] [--due <datum>]
-         [--progress <0-100>] [--points <n>] [--parent <iid>]
+         [--progress <0-100>] [--points <n>] [--parent <iid>] [--dod <text>]...
          [--clear ${CLEARABLE.join(',')}]
+         --dod ersetzt die DoD der Story; schon abgehakte Punkte mit gleichem Text bleiben abgehakt
+  check <iid> <dod|criteria> <nr>... [--undo]
+                              hakt Punkte der Story-DoD oder Akzeptanzkriterien ab (Nummern wie in show)
   move <iid> <spalte> [--over-limit]
                               prüft das WIP-Limit der Zielspalte (todo, doing, review) und bricht
                               ab, wenn es überschritten würde; --over-limit verschiebt trotzdem.
                               Tasks einer Story haben kein Limit. Ohne TAKTLINE_URL keine Prüfung.
+         move <story> done verlangt erledigte Story-DoD, Akzeptanzkriterien und Tasks;
+         sonst nur mit --reason <text>, die Begründung landet als Kommentar am Issue.
   sprint <iid> <nr|none>
   dep-add <iid> --on <vorgänger-iid> [--type FS|SS|FF|SF] [--lag <tage>]
   dep-remove <iid> --on <vorgänger-iid>
@@ -331,6 +336,9 @@ async function main() {
     options: {
       'dry-run': { type: 'boolean' },
       'over-limit': { type: 'boolean' },
+      dod: { type: 'string', multiple: true },
+      reason: { type: 'string' },
+      undo: { type: 'boolean' },
       state: { type: 'string' },
       column: { type: 'string' },
       sprint: { type: 'string' },
@@ -503,6 +511,35 @@ async function main() {
     const updated = (await client.Issues.edit(project, issue.iid, payload)) as unknown as Issue;
     print({ project, changed: true, issue: summarize(updated), ...extra });
   };
+  /** Native GitLab-Tasks unter einer Story. Die Hierarchie gibt es nur über GraphQL. */
+  const storyTasks = async (story: Issue) => {
+    const path = await projectPath();
+    const data = await graphql<{
+      project: { workItems: { nodes: Array<{ widgets: Array<{ type: string; children?: { nodes: TaskNode[] } }> }> } };
+    }>(
+      `query($path: ID!, $iid: String!) { project(fullPath: $path) { workItems(iids: [$iid]) { nodes { widgets { type
+        ... on WorkItemWidgetHierarchy { children(first: 100) { nodes { iid title state workItemType { name }
+          widgets { type ... on WorkItemWidgetTimeTracking { timeEstimate totalTimeSpent }
+            ... on WorkItemWidgetAssignees { assignees { nodes { id username } } } } } } } } } } } }`,
+      { path, iid: String(story.iid) },
+    );
+    const children = data.project.workItems.nodes[0]?.widgets.find((w) => w.type === 'HIERARCHY')?.children?.nodes ?? [];
+    return children
+      .filter((c) => c.workItemType.name === 'Task')
+      .map((c) => {
+        const time = c.widgets.find((w) => w.type === 'TIME_TRACKING');
+        const estimate = time?.timeEstimate ?? 0;
+        const spent = time?.totalTimeSpent ?? 0;
+        return {
+          iid: Number(c.iid),
+          title: c.title,
+          state: c.state === 'CLOSED' ? 'closed' : 'opened',
+          estimate_hours: estimate ? estimate / 3600 : null,
+          spent_hours: spent ? spent / 3600 : null,
+          assignees: (c.widgets.find((w) => w.type === 'ASSIGNEES')?.assignees?.nodes ?? []).map((a) => a.username),
+        };
+      });
+  };
   /** IIDs der Tasks, die unter einer Story hängen. Die Hierarchie kennt nur GraphQL. */
   const childTasks = async (iids: number[]): Promise<Set<number>> => {
     const result = new Set<number>();
@@ -649,32 +686,7 @@ async function main() {
     case 'tasks': {
       const story = await loadIssue(iidArgument(args[0]));
       if (!isStory(story.labels)) fail(`#${story.iid} ist keine User Story`);
-      const path = await projectPath();
-      const data = await graphql<{
-        project: { workItems: { nodes: Array<{ widgets: Array<{ type: string; children?: { nodes: TaskNode[] } }> }> } };
-      }>(
-        `query($path: ID!, $iid: String!) { project(fullPath: $path) { workItems(iids: [$iid]) { nodes { widgets { type
-          ... on WorkItemWidgetHierarchy { children(first: 100) { nodes { iid title state workItemType { name }
-            widgets { type ... on WorkItemWidgetTimeTracking { timeEstimate totalTimeSpent }
-              ... on WorkItemWidgetAssignees { assignees { nodes { id username } } } } } } } } } } } }`,
-        { path, iid: String(story.iid) },
-      );
-      const children = data.project.workItems.nodes[0]?.widgets.find((w) => w.type === 'HIERARCHY')?.children?.nodes ?? [];
-      const tasks = children
-        .filter((c) => c.workItemType.name === 'Task')
-        .map((c) => {
-          const time = c.widgets.find((w) => w.type === 'TIME_TRACKING');
-          const estimate = time?.timeEstimate ?? 0;
-          const spent = time?.totalTimeSpent ?? 0;
-          return {
-            iid: Number(c.iid),
-            title: c.title,
-            state: c.state === 'CLOSED' ? 'closed' : 'opened',
-            estimate_hours: estimate ? estimate / 3600 : null,
-            spent_hours: spent ? spent / 3600 : null,
-            assignees: (c.widgets.find((w) => w.type === 'ASSIGNEES')?.assignees?.nodes ?? []).map((a) => a.username),
-          };
-        });
+      const tasks = await storyTasks(story);
       const open = tasks.filter((t) => t.state === 'opened');
       print({
         project,
@@ -721,7 +733,10 @@ async function main() {
 
     case 'show': {
       const issue = await loadIssue(iidArgument(args[0]));
-      print({ ...summarize(issue), text: stripGanttMeta(issue.description) });
+      const text = stripGanttMeta(issue.description);
+      const { dod, criteria } = parseStoryDescription(text);
+      // Nummern für "check": in dieser Reihenfolge, ab 1.
+      print({ ...summarize(issue), ...(isStory(issue.labels) ? { dod, criteria } : {}), text });
       return;
     }
 
@@ -867,8 +882,9 @@ async function main() {
       if (!values.title?.trim()) fail('--title fehlt');
       const story = values.story === true;
       const criteria = values.criterion ?? [];
-      if (!story && (values.role || values.goal || values.benefit || criteria.length > 0)) {
-        fail('--role, --goal, --benefit und --criterion gibt es nur zusammen mit --story');
+      const dod = values.dod ?? [];
+      if (!story && (values.role || values.goal || values.benefit || criteria.length > 0 || dod.length > 0)) {
+        fail('--role, --goal, --benefit, --criterion und --dod gibt es nur zusammen mit --story');
       }
       if (Boolean(values.role) !== Boolean(values.goal)) fail('--role und --goal gehören zusammen');
       if (values.benefit && !values.goal) fail('--benefit braucht auch --role und --goal');
@@ -899,6 +915,7 @@ async function main() {
             goal: values.goal ?? '',
             benefit: values.benefit ?? '',
             criteria: mergeCriteria(criteria, []),
+            dod: mergeCriteria(dod, []),
             notes: values.description ?? '',
           })
         : (values.description ?? '');
@@ -967,7 +984,13 @@ async function main() {
         checkDates(isStory(issue.labels), meta.start_date, due);
       }
 
-      const text = values.description ?? issue.description;
+      let text = values.description ?? issue.description;
+      if (values.dod !== undefined || clear.includes('dod')) {
+        if (!isStory(issue.labels)) fail('Eine eigene Definition of Done gibt es nur bei User Stories');
+        const fields = parseStoryDescription(stripGanttMeta(text));
+        fields.dod = mergeCriteria(values.dod ?? [], fields.dod);
+        text = buildStoryDescription(fields);
+      }
       const description = serializeGanttMeta(text, meta);
       const payload: Record<string, unknown> = {};
       if (values.title !== undefined && values.title !== issue.title) {
@@ -991,6 +1014,21 @@ async function main() {
       if (remove.length > 0) payload.removeLabels = remove.join(',');
       if (target === 'done' && issue.state !== 'closed') payload.stateEvent = 'close';
       if (target !== 'done' && issue.state === 'closed') payload.stateEvent = 'reopen';
+      // Eine Story kommt nur nach Done, wenn ihre DoD, Kriterien und Tasks erledigt sind.
+      const open =
+        target === 'done' && issue.state !== 'closed' && isStory(issue.labels)
+          ? openDoneItems(
+              parseStoryDescription(stripGanttMeta(issue.description)),
+              (await storyTasks(issue)).map((t) => ({ ...t, done: t.state === 'closed' })),
+            )
+          : [];
+      const reason = values.reason?.trim() ?? '';
+      if (open.length > 0) {
+        if (!reason) {
+          fail(`#${issue.iid} ist noch nicht fertig: ${open.join('; ')}. Erst erledigen oder bewusst mit --reason "<Begründung>" nach Done.`);
+        }
+        console.error(`Warnung: #${issue.iid} geht mit offenen Punkten nach Done, Begründung: ${reason}`);
+      }
       const wip = await wipCheck(issue, target);
       if (wip && wip.cards > wip.limit) {
         const title = BOARD_COLUMNS.find((c) => c.id === target)?.title ?? target;
@@ -999,7 +1037,30 @@ async function main() {
         }
         console.error(`Warnung: WIP-Limit in „${title}“ überschritten (${wip.cards}/${wip.limit}), mit --over-limit bewusst übersteuert.`);
       }
-      await applyEdit(issue, payload, wip ? { wip } : {});
+      await applyEdit(issue, payload, { ...(wip ? { wip } : {}), ...(open.length > 0 ? { open, reason } : {}) });
+      if (open.length > 0 && !dryRun) {
+        await client.IssueNotes.create(
+          project,
+          issue.iid,
+          `Nach Done verschoben, obwohl noch offen:\n\n${open.map((o) => `- ${o}`).join('\n')}\n\n**Begründung:** ${reason}`,
+        );
+      }
+      return;
+    }
+
+    case 'check': {
+      const issue = await loadIssue(iidArgument(args[0]));
+      if (!isStory(issue.labels)) fail(`#${issue.iid} ist keine User Story`);
+      const list = args[1];
+      if (list !== 'dod' && list !== 'criteria') fail('Liste muss dod oder criteria sein: check <iid> <dod|criteria> <nr>...');
+      const meta = readMeta(issue);
+      const fields = parseStoryDescription(stripGanttMeta(issue.description));
+      if (fields[list].length === 0) fail(`#${issue.iid} hat keine Punkte unter ${list}`);
+      const numbers = args.slice(2).map((n) => intValue('nr', n, 1, fields[list].length));
+      if (numbers.length === 0) fail('Mindestens eine Nummer angeben (siehe show)');
+      fields[list] = fields[list].map((c, i) => (numbers.includes(i + 1) ? { ...c, done: !values.undo } : c));
+      const description = serializeGanttMeta(buildStoryDescription(fields), meta);
+      await applyEdit(issue, description === (issue.description ?? '') ? {} : { description });
       return;
     }
 

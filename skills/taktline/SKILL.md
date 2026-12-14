@@ -90,6 +90,19 @@ $TL sprint-delete 4                                          # nur leer und gepl
 
 `frame` zeigt Product Goal, Definition of Done, WIP-Limits, Velocity der abgeschlossenen Sprints und die Meilensteine. Lies ihn vor Sprint Planning, Review oder Board-Fragen, statt von Annahmen auszugehen: Die DoD gilt für jede Story, die nach Done soll.
 
+Dazu kann jede Story eine **eigene Definition of Done** haben, nur mit den Schritten, die sie braucht (eine Doku-Story z. B. ohne Review). Sie steht als Checkliste `### Definition of Done` im Issue-Text. `show <iid>` listet sie unter `dod`, die Akzeptanzkriterien unter `criteria`, nummeriert ab 1.
+
+```bash
+node ~/.claude/skills/taktline/taktline.mjs create --story --title "Runde starten" --dod "Code fertig" --dod "Unit-Tests grün" --dod "Review im Merge Request"
+node ~/.claude/skills/taktline/taktline.mjs update 42 --dod "Code fertig" --dod "Doku nachgeführt"
+node ~/.claude/skills/taktline/taktline.mjs check 42 dod 1 2
+node ~/.claude/skills/taktline/taktline.mjs check 42 criteria 3 --undo
+```
+
+- `update --dod` ersetzt die ganze Liste; Punkte mit gleichem Text bleiben abgehakt. `--clear dod` entfernt sie.
+- **Hak nur ab, was belegt ist** (Commit, grüne Tests, gemergter Merge Request). Im Zweifel nachfragen.
+- **`move <story> done` sperrt**, solange ein Punkt der Story-DoD, ein Akzeptanzkriterium oder ein Task offen ist, und nennt die offenen Punkte. `--reason "<Begründung>"` verschiebt trotzdem und schreibt die Begründung als Kommentar ans Issue. Nimm das nur, wenn der Nutzer es ausdrücklich will und die Begründung nennt.
+
 ```bash
 node ~/.claude/skills/taktline/taktline.mjs frame
 node ~/.claude/skills/taktline/taktline.mjs dod-set --item "Code reviewt" --item "Tests grün" --dry-run
@@ -185,7 +198,8 @@ $TL list --stories --sprint 3
 # Story anlegen
 $TL create --story --title "Beiträge terminieren" \
   --role "Redakteurin" --goal "Beiträge terminieren" --benefit "sie pünktlich erscheinen" \
-  --criterion "Termin wählbar" --criterion "Vorschau vorhanden" --points 5 --column todo
+  --criterion "Termin wählbar" --criterion "Vorschau vorhanden" --points 5 --column todo \
+  --dod "Code fertig" --dod "Unit-Tests grün" --dod "Review im Merge Request"
 
 # Verschieben, terminieren, verknüpfen
 $TL move 42 doing

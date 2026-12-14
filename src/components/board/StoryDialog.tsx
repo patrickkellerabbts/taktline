@@ -10,6 +10,7 @@ import {
 import { BOARD_COLUMNS, type BoardColumnId } from '@/lib/agile/board';
 import type { SprintInfo } from '@/lib/agile/sprints';
 import type { BoardCard, BoardLabel, BoardPerson } from './BoardView';
+import { StoryChecklist } from './StoryChecklist';
 import { StoryTasks } from './StoryTasks';
 
 type Props = {
@@ -47,6 +48,7 @@ export function StoryDialog({
   const [goal, setGoal] = useState(story?.goal ?? '');
   const [benefit, setBenefit] = useState(story?.benefit ?? '');
   const [criteria, setCriteria] = useState((story?.criteria ?? []).map((c) => c.text).join('\n'));
+  const [dod, setDod] = useState((story?.dod ?? []).map((c) => c.text).join('\n'));
   const [notes, setNotes] = useState(story?.notes ?? '');
   const [points, setPoints] = useState(card?.storyPoints?.toString() ?? '');
   const [assigneeIds, setAssigneeIds] = useState((card?.assignees ?? []).map((a) => a.id));
@@ -91,6 +93,7 @@ export function StoryDialog({
       goal,
       benefit,
       criteria: criteria.split('\n'),
+      dod: dod.split('\n'),
       notes,
       storyPoints: parsedPoints,
       sprintNumber,
@@ -192,6 +195,22 @@ export function StoryDialog({
               disabled={pending}
             />
           </Field>
+
+          <Field label="Definition of Done dieser Story (ein Punkt pro Zeile)" htmlFor="story-dod">
+            <textarea
+              id="story-dod"
+              className="story-dialog__textarea"
+              value={dod}
+              onChange={(e) => setDod(e.target.value)}
+              rows={4}
+              placeholder={'z. B.\nCode fertig\nUnit-Tests grün\nReview im Merge Request'}
+              disabled={pending}
+            />
+          </Field>
+          <p className="story-dialog__hint">
+            Gilt zusätzlich zur allgemeinen DoD des Projekts. Nur was diese Story braucht. Abgehakt wird beim Bearbeiten
+            der Story oder direkt in GitLab.
+          </p>
 
           <Field label="Notizen" htmlFor="story-notes">
             <textarea
@@ -324,6 +343,7 @@ export function StoryDialog({
             </div>
           )}
 
+          {card && <StoryChecklist card={card} />}
           {card && <StoryTasks projectId={projectId} card={card} people={people} />}
 
           {error && (

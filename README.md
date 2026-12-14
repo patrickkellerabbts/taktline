@@ -109,7 +109,7 @@ So sieht es ohne Anmeldung aus, nur lesend und ohne Risiken und Retros:
 - **User Stories** mit Akzeptanzkriterien und Story Points; ohne Datum erscheinen sie nur auf dem Board, nicht im Gantt
 - **Tasks und Taskboard:** Stories in native GitLab-Tasks mit Stundenschätzung zerlegen, Taskboard mit einer Zeile pro Story, Tasks direkt auf der Karte abhaken; Stories mit lauter erledigten Tasks bekommen den Hinweis „Alle Tasks erledigt“
 - **Sprints:** planen, starten, abschliessen (Unerledigtes wandert in den nächsten Sprint oder ins Backlog), Board nach Sprint filtern; Burndown in Stunden, Tasks oder Story Points
-- **Scrum-Rahmen:** Product Goal und Definition of Done pro Projekt, Velocity der abgeschlossenen Sprints als Planungsrichtwert; beim Verschieben einer Story nach Done fragt das Board die DoD und die Akzeptanzkriterien ab
+- **Scrum-Rahmen:** Product Goal und Definition of Done pro Projekt, Velocity der abgeschlossenen Sprints als Planungsrichtwert; dazu eine eigene DoD pro Story als Checkliste; nach Done kommt eine Story erst, wenn DoD, Akzeptanzkriterien und Tasks erledigt sind, sonst nur mit Begründung
 - **Planning Poker:** User Stories im Team schätzen, auch zeitversetzt; Karten bleiben verdeckt bis zum Aufdecken, das Ergebnis wird als Story Points übernommen
 - **Sprint Review und Retrospektive:** Sprint-Ziel erreicht oder nicht, Inkrement und Feedback; Retro-Board mit Punkte-Abstimmung, Massnahmen werden Issues im nächsten Sprint und die nächste Retro prüft sie
 - **Kanban-Fluss:** WIP-Limits pro Spalte mit Warnung beim Überschreiten, Cumulative Flow Diagram aus täglichen Board-Ständen

@@ -1200,6 +1200,8 @@ a.sprint-row__title:hover { text-decoration: underline; }
 
 /* Definition-of-Done-Abfrage beim Verschieben nach Done */
 .done-check { max-width: 480px; }
+.board__dod { color: var(--color-ink-3); }
+.board__dod[data-complete] { color: var(--color-status-done); }
 .done-check__title { font-weight: 600; font-size: 13.5px; }
 .done-check__group { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .done-check__group legend, .done-check__legend {
