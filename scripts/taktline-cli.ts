@@ -33,6 +33,7 @@ import {
   sprintNumberOf,
   type BoardColumnId,
 } from '../src/lib/agile/board';
+import { DOD_AUTO, parseDodBlockLine } from '../src/lib/agile/dod-blocks';
 import { WIP_COLUMNS, parseWipLimits } from '../src/lib/agile/flow-shared';
 import { buildStoryDescription, mergeCriteria, openDoneItems, parseStoryDescription } from '../src/lib/agile/story';
 import { buildPsp, pspOutline, type PspInput } from '../src/lib/psp';
@@ -85,6 +86,10 @@ Scrum-Rahmen (liegt in Taktline, braucht TAKTLINE_URL; Schreiben mit --dry-run):
   frame                       Product Goal, Definition of Done, WIP-Limits, Velocity, Meilensteine
   goal-set <text>             Product Goal setzen (leer = entfernen)
   dod-set --item <text>...    Definition of Done ersetzen (ganze Liste angeben)
+  dod-blocks-set --block <text[=automatik]>... | none
+                              DoD-Bausteine für Stories ersetzen (ganze Liste); Automatik:
+                              ${Object.keys(DOD_AUTO).join(', ')} (Taktline hakt die Zeile dann selbst ab)
+  dod-sync <story-iid>        Merge Requests frisch holen und belegte DoD-Zeilen abhaken
   wip-set <todo|doing|review> <n|none>
 
 Risiken (liegen in Taktline; anlegen und bewerten, nicht löschen):
@@ -337,6 +342,7 @@ async function main() {
       'dry-run': { type: 'boolean' },
       'over-limit': { type: 'boolean' },
       dod: { type: 'string', multiple: true },
+      block: { type: 'string', multiple: true },
       reason: { type: 'string' },
       undo: { type: 'boolean' },
       state: { type: 'string' },
@@ -1005,7 +1011,7 @@ async function main() {
     }
 
     case 'move': {
-      const issue = await loadIssue(iidArgument(args[0]));
+      let issue = await loadIssue(iidArgument(args[0]));
       const target = columnValue(args[1] ?? '');
       if (issue.labels.includes(SUMMARY_LABEL)) fail('Summary-Tasks liegen nicht auf dem Board');
       const { add, remove } = planColumnLabels(issue.labels, target);
@@ -1015,8 +1021,18 @@ async function main() {
       if (target === 'done' && issue.state !== 'closed') payload.stateEvent = 'close';
       if (target !== 'done' && issue.state === 'closed') payload.stateEvent = 'reopen';
       // Eine Story kommt nur nach Done, wenn ihre DoD, Kriterien und Tasks erledigt sind.
+      // Vorher die DoD-Automatik frisch anwenden lassen (Merge Requests, Pipelines).
+      const storyToDone = target === 'done' && issue.state !== 'closed' && isStory(issue.labels);
+      if (storyToDone && taktlineUrl && parseStoryDescription(stripGanttMeta(issue.description)).dod.some((c) => !c.done)) {
+        try {
+          await taktline('POST', '/api/agent/project', { action: 'dod-refresh', project: String(project), iid: issue.iid });
+          issue = await loadIssue(issue.iid);
+        } catch (err) {
+          console.error(`Hinweis: DoD-Abgleich mit Taktline nicht möglich (${(err as Error).message}).`);
+        }
+      }
       const open =
-        target === 'done' && issue.state !== 'closed' && isStory(issue.labels)
+        storyToDone
           ? openDoneItems(
               parseStoryDescription(stripGanttMeta(issue.description)),
               (await storyTasks(issue)).map((t) => ({ ...t, done: t.state === 'closed' })),
@@ -1083,6 +1099,23 @@ async function main() {
       const payload = { action: 'dod', project: String(project), items };
       if (dryRun) return print({ project, dryRun: true, request: payload });
       print(await taktline('POST', '/api/agent/project', payload));
+      return;
+    }
+
+    case 'dod-blocks-set': {
+      const blocks = args[0] === 'none' ? [] : (values.block ?? []).map(parseDodBlockLine).filter((b) => b.text);
+      if (blocks.length === 0 && args[0] !== 'none') {
+        fail('Mindestens ein --block angeben (die Liste ersetzt alle Bausteine) oder "none" zum Leeren');
+      }
+      const payload = { action: 'dod-blocks', project: String(project), blocks };
+      if (dryRun) return print({ project, dryRun: true, request: payload });
+      print(await taktline('POST', '/api/agent/project', payload));
+      return;
+    }
+
+    case 'dod-sync': {
+      const iid = iidArgument(args[0]);
+      print(await taktline('POST', '/api/agent/project', { action: 'dod-refresh', project: String(project), iid }));
       return;
     }
 

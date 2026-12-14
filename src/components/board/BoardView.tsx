@@ -22,6 +22,7 @@ import { CumulativeFlow } from './CumulativeFlow';
 import { AssigneeAvatars } from '@/components/gantt/AssigneeAvatars';
 import { BOARD_COLUMNS, type BoardColumnId } from '@/lib/agile/board';
 import type { StoryFields } from '@/lib/agile/story';
+import type { DodBlock } from '@/lib/agile/dod-blocks';
 import type { SprintInfo } from '@/lib/agile/sprints';
 import { StoryDialog } from './StoryDialog';
 import { TaskBoard } from './TaskBoard';
@@ -78,6 +79,8 @@ type Props = {
   readOnly?: boolean;
   /** Wird abgefragt, wenn eine Story nach Done wandert. */
   definitionOfDone?: string[];
+  /** Vorlagen für die DoD neuer Stories (Scrum-Rahmen). */
+  dodBlocks?: DodBlock[];
   /** Kanban: höchstens so viele Karten gleichzeitig pro Spalte. */
   wipLimits?: WipLimits;
   /** Tagesstände für das Cumulative Flow Diagram. */
@@ -123,6 +126,7 @@ export function BoardView({
   currentGitlabUserId = null,
   readOnly = false,
   definitionOfDone = [],
+  dodBlocks = [],
   wipLimits = {},
   flow = [],
 }: Props) {
@@ -468,6 +472,7 @@ export function BoardView({
           people={people}
           projectLabels={projectLabels}
           sprints={sprints}
+          dodBlocks={dodBlocks}
           defaultSprintNumber={
             selectedSprint && selectedSprint.state !== 'closed' ? selectedSprint.number : null
           }

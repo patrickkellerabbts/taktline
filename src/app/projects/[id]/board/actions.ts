@@ -8,6 +8,8 @@ import { prisma } from '@/lib/db';
 import { getGitlabClientForUser } from '@/lib/gitlab/client';
 import { parseGanttMeta, serializeGanttMeta, stripGanttMeta, type GanttMeta } from '@/lib/gitlab/meta';
 import { markSelfPush } from '@/lib/gitlab/self-push';
+import { refreshStoryDod } from '@/lib/gitlab/sync';
+import { parseDodBlocks } from '@/lib/agile/dod-blocks';
 import { GitlabTokenExpiredError } from '@/lib/auth/encrypted-adapter';
 import { logger } from '@/lib/logger';
 import {
@@ -24,7 +26,7 @@ import {
   sprintNumberOf,
   type BoardColumnId,
 } from '@/lib/agile/board';
-import { buildStoryDescription, mergeCriteria, openDoneItems, parseStoryDescription } from '@/lib/agile/story';
+import { buildStoryDescription, mergeCriteria, openDoneItems, parseStoryDescription, type StoryCriterion } from '@/lib/agile/story';
 import { recordBoardSnapshot } from '@/lib/agile/flow';
 
 type ActionResult<T = object> =
@@ -107,7 +109,7 @@ export async function moveBoardCardAction(
       labelsCache: true,
       descriptionCache: true,
       isSummary: true,
-      project: { select: { gitlabProjectId: true } },
+      project: { select: { gitlabProjectId: true, dodBlocks: true } },
     },
   });
   if (!wp) return { ok: false, error: 'Karte nicht gefunden' };
@@ -117,12 +119,26 @@ export async function moveBoardCardAction(
   const from = columnForIssue(wp.stateCache, names);
   let open: string[] = [];
   if (target === 'done' && from !== 'done' && isStory(names)) {
+    let description = wp.descriptionCache;
+    const autoTexts = parseDodBlocks(wp.project.dodBlocks).flatMap((b) => (b.auto ? [b.text] : []));
+    if (parseStoryDescription(stripGanttMeta(description)).dod.some((c) => !c.done && autoTexts.includes(c.text))) {
+      // Merge und Pipeline erreichen Taktline nicht per Webhook: vor dem Urteil frisch abgleichen.
+      try {
+        const client = await getGitlabClientForUser(session.user.id);
+        await refreshStoryDod(client, wp.project.gitlabProjectId, workPackageId);
+        description =
+          (await prisma.workPackage.findUnique({ where: { id: workPackageId }, select: { descriptionCache: true } }))
+            ?.descriptionCache ?? description;
+      } catch (err) {
+        logger.warn({ err: err instanceof Error ? err.message : String(err), workPackageId }, 'DoD-Abgleich vor Done fehlgeschlagen');
+      }
+    }
     const tasks = await prisma.workPackage.findMany({
       where: { storyId: workPackageId, isTask: true, deletedAt: null },
       select: { gitlabIssueIid: true, titleCache: true, stateCache: true },
     });
     open = openDoneItems(
-      parseStoryDescription(stripGanttMeta(wp.descriptionCache)),
+      parseStoryDescription(stripGanttMeta(description)),
       tasks.map((t) => ({ iid: t.gitlabIssueIid, title: t.titleCache, done: t.stateCache === 'closed' })),
     ).concat((doneCheck?.unconfirmed ?? []).map((item) => `DoD Projekt: ${item}`));
   }
@@ -553,6 +569,33 @@ export async function checkStoryItemAction(
     return { ok: true };
   } catch (err) {
     return failure(err, { workPackageId, list }, 'Punkt konnte nicht abgehakt werden');
+  }
+}
+
+/** Knopf „Mit GitLab abgleichen“: MRs frisch holen, DoD-Automatik anwenden. */
+export async function refreshStoryDodAction(
+  workPackageId: string,
+): Promise<ActionResult<{ dod: StoryCriterion[]; criteria: StoryCriterion[] }>> {
+  const session = await auth();
+  if (!session?.user?.id) return { ok: false, error: 'Nicht angemeldet' };
+  const wp = await prisma.workPackage.findFirst({
+    where: { id: workPackageId, deletedAt: null },
+    select: { labelsCache: true, project: { select: { id: true, gitlabProjectId: true } } },
+  });
+  if (!wp) return { ok: false, error: 'Story nicht gefunden' };
+  if (!isStory(labelNames(wp.labelsCache))) return { ok: false, error: 'Dieses Issue ist keine User Story' };
+  try {
+    const client = await getGitlabClientForUser(session.user.id);
+    await refreshStoryDod(client, wp.project.gitlabProjectId, workPackageId);
+    const fresh = await prisma.workPackage.findUniqueOrThrow({
+      where: { id: workPackageId },
+      select: { descriptionCache: true },
+    });
+    const { dod, criteria } = parseStoryDescription(stripGanttMeta(fresh.descriptionCache));
+    revalidateProject(wp.project.id);
+    return { ok: true, dod, criteria };
+  } catch (err) {
+    return failure(err, { workPackageId }, 'Abgleich mit GitLab fehlgeschlagen');
   }
 }
 

@@ -2,16 +2,20 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { checkStoryItemAction } from '@/app/projects/[id]/board/actions';
+import { RefreshCw } from 'lucide-react';
+import { checkStoryItemAction, refreshStoryDodAction } from '@/app/projects/[id]/board/actions';
+import type { DodBlock } from '@/lib/agile/dod-blocks';
 import type { StoryCriterion } from '@/lib/agile/story';
 import type { BoardCard } from './BoardView';
 
 // Stand der Story auf einen Blick: was von DoD und Akzeptanzkriterien schon
 // erledigt ist. Jedes Häkchen geht sofort nach GitLab, wie dort in der Issue.
+// Zeilen aus Bausteinen mit Automatik hakt Taktline selbst ab; der Abgleich holt
+// dafür die Merge Requests der Story und ihrer Tasks frisch aus GitLab.
 
 type List = 'dod' | 'criteria';
 
-export function StoryChecklist({ card }: { card: BoardCard }) {
+export function StoryChecklist({ card, dodBlocks }: { card: BoardCard; dodBlocks: DodBlock[] }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -35,8 +39,29 @@ export function StoryChecklist({ card }: { card: BoardCard }) {
     });
   }
 
+  function refresh() {
+    setError(null);
+    startTransition(async () => {
+      const result = await refreshStoryDodAction(card.id);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setLists({ dod: result.dod, criteria: result.criteria });
+      router.refresh();
+    });
+  }
+
   return (
     <section className="story-tasks" aria-label="Stand der Story">
+      {lists.dod.some((c) => !c.done && dodBlocks.some((b) => b.auto && b.text === c.text)) && (
+        <div className="story-tasks__hd">
+          <div style={{ flex: 1 }} />
+          <button type="button" className="btn btn--ghost btn--sm" onClick={refresh} disabled={pending}>
+            <RefreshCw size={12} /> Mit GitLab abgleichen
+          </button>
+        </div>
+      )}
       {(
         [
           ['dod', 'Definition of Done'],

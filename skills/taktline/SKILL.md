@@ -99,6 +99,8 @@ node ~/.claude/skills/taktline/taktline.mjs check 42 dod 1 2
 node ~/.claude/skills/taktline/taktline.mjs check 42 criteria 3 --undo
 ```
 
+- **Bausteine:** `frame` zeigt unter `dodBlocks` die Vorlagen des Projekts. Übernimm beim Anlegen einer Story die passenden als `--dod`, **wörtlich**: Nur bei gleichem Text greift ihre Automatik. Bausteine setzen geht mit `dod-blocks-set --block "Code fertig" --block "Review im Merge Request=mr-merged"` (ganze Liste, `none` leert sie). Die Bausteine gehören dem Team: nur mit ausdrücklicher Zustimmung ändern.
+- **Automatik:** Zeilen aus Bausteinen mit `mr-merged` oder `pipeline-green` hakt Taktline selbst ab, sobald alle nicht geschlossenen Merge Requests der Story und ihrer Tasks gemergt bzw. grün sind. `dod-sync <iid>` stösst den Abgleich sofort an; `move <story> done` macht das vorher selbst. Diese Zeilen nicht von Hand abhaken.
 - `update --dod` ersetzt die ganze Liste; Punkte mit gleichem Text bleiben abgehakt. `--clear dod` entfernt sie.
 - **Hak nur ab, was belegt ist** (Commit, grüne Tests, gemergter Merge Request). Im Zweifel nachfragen.
 - **`move <story> done` sperrt**, solange ein Punkt der Story-DoD, ein Akzeptanzkriterium oder ein Task offen ist, und nennt die offenen Punkte. `--reason "<Begründung>"` verschiebt trotzdem und schreibt die Begründung als Kommentar ans Issue. Nimm das nur, wenn der Nutzer es ausdrücklich will und die Begründung nennt.

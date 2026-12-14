@@ -2,11 +2,13 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, Pencil, Target, X } from 'lucide-react';
+import { Check, Pencil, Plus, Target, Trash2, X, Zap } from 'lucide-react';
 import {
   updateDefinitionOfDoneAction,
+  updateDodBlocksAction,
   updateProductGoalAction,
 } from '@/app/projects/[id]/sprints/actions';
+import { DOD_AUTO, type DodAuto, type DodBlock } from '@/lib/agile/dod-blocks';
 import { VELOCITY_WINDOW, type Commitments, type Velocity } from '@/lib/agile/velocity';
 
 // Kopf der Sprints-Seite: die drei Dinge, an denen sich Sprint-Planung
@@ -25,6 +27,7 @@ export function ScrumFrame({ projectId, commitments, velocity, readOnly = false 
     <div className="scrum-frame">
       <ProductGoalCard projectId={projectId} goal={commitments.productGoal} readOnly={readOnly} />
       <DodCard projectId={projectId} items={commitments.definitionOfDone} readOnly={readOnly} />
+      <DodBlocksCard projectId={projectId} blocks={commitments.dodBlocks} readOnly={readOnly} />
       <VelocityCard velocity={velocity} />
     </div>
   );
@@ -189,6 +192,102 @@ function DodCard({ projectId, items, readOnly }: { projectId: string; items: str
       ) : (
         <p className="scrum-frame__empty">
           Noch keine Definition of Done. {readOnly ? '' : 'Lege fest, wann eine Story wirklich fertig ist.'}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Vorlagen für die DoD einer Story. Beim Anlegen einer Story sind alle
+ * vorgewählt; eine Automatik lässt Taktline die Zeile selbst abhaken.
+ */
+function DodBlocksCard({ projectId, blocks, readOnly }: { projectId: string; blocks: DodBlock[]; readOnly: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<DodBlock[]>([]);
+  const { pending, error, save } = useSave();
+  const update = (i: number, block: DodBlock) => setDraft(draft.map((b, j) => (j === i ? block : b)));
+  return (
+    <section className="card scrum-frame__card">
+      <CardHead
+        title="DoD-Bausteine für Stories"
+        hint="Vorlagen für die Definition of Done einer Story. Beim Anlegen sind alle vorgewählt; was die Story nicht braucht, wählt man ab."
+        editing={editing}
+        readOnly={readOnly}
+        onEdit={() => {
+          setDraft(blocks.length > 0 ? blocks : [{ text: '' }]);
+          setEditing(true);
+        }}
+      />
+      {editing ? (
+        <>
+          <ul className="scrum-frame__blocks">
+            {draft.map((block, i) => (
+              <li key={i} className="scrum-frame__block-row">
+                <input
+                  className="input"
+                  value={block.text}
+                  onChange={(e) => update(i, { ...block, text: e.target.value })}
+                  placeholder="z. B. Review im Merge Request"
+                  aria-label={`Baustein ${i + 1}`}
+                  autoFocus={i === 0}
+                  disabled={pending}
+                />
+                <select
+                  className="input"
+                  value={block.auto ?? ''}
+                  onChange={(e) =>
+                    update(i, { text: block.text, ...(e.target.value ? { auto: e.target.value as DodAuto } : {}) })
+                  }
+                  aria-label={`Automatik für Baustein ${i + 1}`}
+                  disabled={pending}
+                >
+                  <option value="">von Hand abhaken</option>
+                  {Object.entries(DOD_AUTO).map(([id, label]) => (
+                    <option key={id} value={id}>
+                      automatisch: {label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--icon btn--sm"
+                  onClick={() => setDraft(draft.filter((_, j) => j !== i))}
+                  aria-label={`Baustein ${i + 1} entfernen`}
+                  disabled={pending}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setDraft([...draft, { text: '' }])} disabled={pending}>
+            <Plus size={12} /> Baustein
+          </button>
+          {error && <div role="alert" className="story-dialog__error">{error}</div>}
+          <EditButtons
+            pending={pending}
+            onCancel={() => setEditing(false)}
+            onSave={() => save(() => updateDodBlocksAction(projectId, draft), () => setEditing(false))}
+          />
+        </>
+      ) : blocks.length > 0 ? (
+        <ul className="scrum-frame__dod">
+          {blocks.map((block) => (
+            <li key={block.text}>
+              <Check size={12} />
+              {block.text}
+              {block.auto && (
+                <span className="scrum-frame__auto" title={`Taktline hakt ab, sobald: ${DOD_AUTO[block.auto]}`}>
+                  <Zap size={11} /> {DOD_AUTO[block.auto]}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="scrum-frame__empty">
+          Noch keine Bausteine. {readOnly ? '' : 'Sie füllen die DoD neuer Stories vor.'}
         </p>
       )}
     </section>

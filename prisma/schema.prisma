@@ -107,6 +107,9 @@ model Project {
   // steht am Sprint. definitionOfDone ist eine Liste von Strings.
   productGoal      String? @db.Text
   definitionOfDone Json    @default("[]")
+  // Vorlagen für die DoD einer Story, [{text, auto?}]; auto = "mr-merged" oder
+  // "pipeline-green" lässt Taktline die Zeile selbst abhaken (dod-blocks.ts).
+  dodBlocks        Json    @default("[]")
   // Kanban: WIP-Limit pro Board-Spalte, z.B. {"doing": 3, "review": 2}.
   wipLimits        Json    @default("{}")
 

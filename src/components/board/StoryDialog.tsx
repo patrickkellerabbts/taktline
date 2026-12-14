@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useState, useTransition } from 'react';
-import { X } from 'lucide-react';
+import { X, Zap } from 'lucide-react';
 import {
   createStoryAction,
   updateStoryAction,
   type StoryInput,
 } from '@/app/projects/[id]/board/actions';
 import { BOARD_COLUMNS, type BoardColumnId } from '@/lib/agile/board';
+import { DOD_AUTO, type DodBlock } from '@/lib/agile/dod-blocks';
 import type { SprintInfo } from '@/lib/agile/sprints';
 import type { BoardCard, BoardLabel, BoardPerson } from './BoardView';
 import { StoryChecklist } from './StoryChecklist';
@@ -21,6 +22,8 @@ type Props = {
   people: BoardPerson[];
   projectLabels: BoardLabel[];
   sprints: SprintInfo[];
+  /** DoD-Bausteine aus dem Scrum-Rahmen; bei neuen Stories alle vorgewählt. */
+  dodBlocks: DodBlock[];
   /** Vorauswahl für neue Stories: der Sprint, den das Board gerade zeigt. */
   defaultSprintNumber: number | null;
   onClose: () => void;
@@ -38,6 +41,7 @@ export function StoryDialog({
   people,
   projectLabels,
   sprints,
+  dodBlocks,
   defaultSprintNumber,
   onClose,
   onSaved,
@@ -49,6 +53,7 @@ export function StoryDialog({
   const [benefit, setBenefit] = useState(story?.benefit ?? '');
   const [criteria, setCriteria] = useState((story?.criteria ?? []).map((c) => c.text).join('\n'));
   const [dod, setDod] = useState((story?.dod ?? []).map((c) => c.text).join('\n'));
+  const [blocks, setBlocks] = useState(card ? [] : dodBlocks.map((b) => b.text));
   const [notes, setNotes] = useState(story?.notes ?? '');
   const [points, setPoints] = useState(card?.storyPoints?.toString() ?? '');
   const [assigneeIds, setAssigneeIds] = useState((card?.assignees ?? []).map((a) => a.id));
@@ -93,7 +98,13 @@ export function StoryDialog({
       goal,
       benefit,
       criteria: criteria.split('\n'),
-      dod: dod.split('\n'),
+      // Bausteine in ihrer Reihenfolge aus dem Scrum-Rahmen, dann die eigenen Zeilen.
+      dod: [
+        ...new Set([
+          ...dodBlocks.map((b) => b.text).filter((t) => blocks.includes(t)),
+          ...dod.split('\n').map((l) => l.trim()),
+        ]),
+      ],
       notes,
       storyPoints: parsedPoints,
       sprintNumber,
@@ -196,7 +207,35 @@ export function StoryDialog({
             />
           </Field>
 
-          <Field label="Definition of Done dieser Story (ein Punkt pro Zeile)" htmlFor="story-dod">
+          {!card && dodBlocks.length > 0 && (
+            <div>
+              <span className="label">Definition of Done dieser Story: Bausteine</span>
+              <div className="story-dialog__chips">
+                {dodBlocks.map((b) => (
+                  <button
+                    key={b.text}
+                    type="button"
+                    className="story-dialog__chip"
+                    aria-pressed={blocks.includes(b.text)}
+                    onClick={() => setBlocks((list) => toggle(list, b.text))}
+                    title={b.auto ? `Taktline hakt ab, sobald: ${DOD_AUTO[b.auto]}` : undefined}
+                    disabled={pending}
+                  >
+                    {b.auto && <Zap size={11} />}
+                    {b.text}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <Field
+            label={
+              !card && dodBlocks.length > 0
+                ? 'Weitere DoD-Punkte (ein Punkt pro Zeile)'
+                : 'Definition of Done dieser Story (ein Punkt pro Zeile)'
+            }
+            htmlFor="story-dod"
+          >
             <textarea
               id="story-dod"
               className="story-dialog__textarea"
@@ -208,8 +247,9 @@ export function StoryDialog({
             />
           </Field>
           <p className="story-dialog__hint">
-            Gilt zusätzlich zur allgemeinen DoD des Projekts. Nur was diese Story braucht. Abgehakt wird beim Bearbeiten
-            der Story oder direkt in GitLab.
+            Gilt zusätzlich zur allgemeinen DoD des Projekts. Nur was diese Story braucht: Bausteine, die sie nicht
+            braucht, abwählen. Abgehakt wird beim Bearbeiten der Story oder direkt in GitLab; Bausteine mit ⚡ hakt
+            Taktline selbst ab.
           </p>
 
           <Field label="Notizen" htmlFor="story-notes">
@@ -343,7 +383,7 @@ export function StoryDialog({
             </div>
           )}
 
-          {card && <StoryChecklist card={card} />}
+          {card && <StoryChecklist card={card} dodBlocks={dodBlocks} />}
           {card && <StoryTasks projectId={projectId} card={card} people={people} />}
 
           {error && (

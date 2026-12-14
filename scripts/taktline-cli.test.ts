@@ -28,6 +28,7 @@ let storyChildren: Map<number, Array<{ iid: number; title: string; state: 'OPEN'
 let edits: Array<{ iid: number; body: Record<string, unknown> }>;
 let created: Array<Record<string, unknown>>;
 let notes: Array<{ iid: number; body: string }>;
+let agentPosts: Array<Record<string, unknown>>;
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   let raw = '';
@@ -51,6 +52,16 @@ before(async () => {
     if (note && req.method === 'POST') {
       notes.push({ iid: Number(note[1]), body: String((await readBody(req)).body) });
       return json(201, { id: 1 });
+    }
+    if (url.pathname === '/api/agent/project' && req.method === 'POST') {
+      const body = await readBody(req);
+      agentPosts.push(body);
+      // Wie der Server: belegte DoD-Zeilen abhaken (hier: alle mit "Merge Request").
+      const issue = issues.find((i) => i.iid === body.iid);
+      if (body.action === 'dod-refresh' && issue?.description) {
+        issue.description = issue.description.replace(/- \[ \] (.*Merge Request.*)/g, '- [x] $1');
+      }
+      return json(200, { project: 'gruppe/projekt', action: body.action });
     }
     if (url.pathname === '/api/agent/project') return json(200, { project: 'gruppe/projekt', wipLimits });
     if (url.pathname.match(/^\/api\/v4\/projects\/[^/]+\/issues$/) && req.method === 'POST') {
@@ -105,6 +116,7 @@ beforeEach(() => {
   edits = [];
   created = [];
   notes = [];
+  agentPosts = [];
 });
 
 function cli(args: string[], env: Record<string, string | undefined> = {}) {
@@ -253,22 +265,22 @@ describe('Definition of Done pro Story', () => {
   });
 
   it('sperrt Done, solange DoD oder Tasks offen sind', async () => {
-    issues = [story(42, '- [x] Code fertig\n- [ ] Review im Merge Request')];
+    issues = [story(42, '- [x] Code fertig\n- [ ] Review durch P. Keller')];
     storyChildren.set(42, [{ iid: 50, title: 'Endpunkt bauen', state: 'OPEN' }]);
     const result = await cli(['move', '42', 'done']);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /DoD: Review im Merge Request; Task #50: Endpunkt bauen/);
+    assert.match(result.stderr, /DoD: Review durch P. Keller; Task #50: Endpunkt bauen/);
     assert.match(result.stderr, /--reason/);
     assert.equal(edits.length, 0);
   });
 
   it('verschiebt mit --reason nach Done und hält die Begründung am Issue fest', async () => {
-    issues = [story(42, '- [ ] Review im Merge Request')];
+    issues = [story(42, '- [ ] Review durch P. Keller')];
     const result = await cli(['move', '42', 'done', '--reason', 'Doku-Story, Review entfällt']);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(edits[0].body.state_event, 'close');
     assert.equal(notes.length, 1);
-    assert.match(notes[0].body, /- DoD: Review im Merge Request[\s\S]*Begründung:\*\* Doku-Story, Review entfällt/);
+    assert.match(notes[0].body, /- DoD: Review durch P. Keller[\s\S]*Begründung:\*\* Doku-Story, Review entfällt/);
   });
 
   it('verschiebt eine fertige Story ohne Begründung', async () => {
@@ -278,5 +290,29 @@ describe('Definition of Done pro Story', () => {
     assert.equal(result.code, 0, result.stderr);
     assert.equal(edits.length, 1);
     assert.equal(notes.length, 0);
+  });
+});
+
+describe('DoD-Bausteine und Automatik', () => {
+  it('setzt Bausteine mit und ohne Automatik', async () => {
+    const result = await cli(['dod-blocks-set', '--block', 'Code fertig', '--block', 'Review im Merge Request=mr-merged']);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(agentPosts[0].blocks, [{ text: 'Code fertig' }, { text: 'Review im Merge Request', auto: 'mr-merged' }]);
+  });
+
+  it('gleicht vor Done mit Taktline ab und verschiebt, wenn die Automatik alles abhakt', async () => {
+    issues = [story(42, '- [x] Code fertig\n- [ ] Review im Merge Request')];
+    const result = await cli(['move', '42', 'done']);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(agentPosts[0].action, 'dod-refresh');
+    assert.equal(edits[0].body.state_event, 'close');
+    assert.equal(notes.length, 0);
+  });
+
+  it('sperrt weiter, wenn der Abgleich nichts belegt', async () => {
+    issues = [story(42, '- [ ] Doku nachgeführt')];
+    const result = await cli(['move', '42', 'done']);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /DoD: Doku nachgeführt/);
   });
 });
