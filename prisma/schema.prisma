@@ -149,6 +149,9 @@ model Sprint {
   // umschreiben.
   completedPoints Int?
   completedCount  Int?
+  // Unerledigtes beim Abschluss: [{ iid, storyPoints, tasks: [iid] }], siehe
+  // lib/agile/sprint-scope.ts. NULL = nicht festgehalten.
+  carriedOver     Json?
   // Sprint Review: Ergebnis gegen das Sprint-Ziel ("yes", "partly", "no") und
   // was das Team gezeigt und an Feedback bekommen hat.
   goalOutcome String?

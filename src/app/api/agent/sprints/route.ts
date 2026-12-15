@@ -8,6 +8,7 @@ import {
   type AgentAccess,
 } from '@/lib/agent/access';
 import { loadProjectBoard } from '@/lib/agile/load-board';
+import { carriedCards, plannedPoints } from '@/lib/agile/sprint-scope';
 import {
   closeSprint,
   createSprint,
@@ -56,8 +57,8 @@ export async function GET(request: Request) {
         start: s.startDate,
         end: s.endDate,
         state: s.state,
-        items: cards.length,
-        points: points(cards),
+        items: cards.length + carriedCards(s, board.cards).length,
+        points: plannedPoints(s, cards),
         done: s.state === 'closed' ? s.completedCount : done.length,
         donePoints: s.state === 'closed' ? s.completedPoints : points(done),
         goalOutcome: review?.goalOutcome ?? null,

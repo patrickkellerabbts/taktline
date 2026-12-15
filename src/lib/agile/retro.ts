@@ -1,6 +1,7 @@
 // Sprint Review und Retrospektive eines Sprints laden.
 import { prisma } from '@/lib/db';
 import { loadProjectBoard } from './load-board';
+import { carriedCards, plannedPoints } from './sprint-scope';
 import { computeVelocity } from './velocity';
 import { RETRO_VOTES_PER_PERSON, type RetroData, type RetroKind } from './retro-shared';
 
@@ -31,6 +32,7 @@ export async function loadRetro(projectId: string, sprintNumber: number, viewerI
 
   const cards = board.cards.filter((c) => c.sprintNumber === sprint.number);
   const done = cards.filter((c) => c.column === 'done');
+  const open = [...cards.filter((c) => c.column !== 'done'), ...carriedCards(sprint, board.cards)];
   const pointsOf = (list: typeof cards) => list.reduce((sum, c) => sum + (c.storyPoints ?? 0), 0);
 
   // Massnahmen der letzten Retro: Wurden sie umgesetzt?
@@ -60,9 +62,9 @@ export async function loadRetro(projectId: string, sprintNumber: number, viewerI
     reviewNotes: row.reviewNotes ?? '',
     increment: {
       done: done.map((c) => ({ id: c.id, iid: c.iid, title: c.title, storyPoints: c.storyPoints, isStory: c.isStory })),
-      open: cards.filter((c) => c.column !== 'done').map((c) => ({ id: c.id, iid: c.iid, title: c.title, storyPoints: c.storyPoints, isStory: c.isStory })),
+      open: open.map((c) => ({ id: c.id, iid: c.iid, title: c.title, storyPoints: c.storyPoints, isStory: c.isStory })),
       donePoints: sprint.state === 'closed' ? (sprint.completedPoints ?? pointsOf(done)) : pointsOf(done),
-      plannedPoints: pointsOf(cards),
+      plannedPoints: plannedPoints(sprint, cards),
       velocityAverage: computeVelocity(board.sprints.filter((s) => s.number < sprint.number)).average,
     },
     previousSprintName: previous?.name ?? null,

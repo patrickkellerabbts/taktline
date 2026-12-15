@@ -25,6 +25,7 @@ import {
 import { AssigneeAvatars } from '@/components/gantt/AssigneeAvatars';
 import { SprintBurndown } from './SprintBurndown';
 import { BOARD_COLUMNS } from '@/lib/agile/board';
+import { carriedCards } from '@/lib/agile/sprint-scope';
 import type { SprintInfo } from '@/lib/agile/sprints';
 import type { BoardCard } from '@/components/board/BoardView';
 
@@ -131,6 +132,7 @@ export function SprintsView({ projectId, cards: serverCards, sprints, readOnly =
         key={sprint.id}
         sprint={sprint}
         cards={sprintCards}
+        carried={carriedCards(sprint, cards)}
         projectId={projectId}
         readOnly={readOnly}
         canStart={!active}
@@ -241,6 +243,7 @@ export function SprintsView({ projectId, cards: serverCards, sprints, readOnly =
 function SprintSection({
   sprint,
   cards,
+  carried,
   projectId,
   readOnly,
   canStart,
@@ -252,6 +255,8 @@ function SprintSection({
 }: {
   sprint: SprintInfo;
   cards: BoardCard[];
+  /** Beim Abschluss unerledigt, steht nicht mehr im Sprint. */
+  carried: BoardCard[];
   projectId: string;
   readOnly: boolean;
   canStart: boolean;
@@ -344,7 +349,9 @@ function SprintSection({
           </div>
         )}
       </header>
-      {sprint.state !== 'planned' && cards.length > 0 && <SprintBurndown sprint={sprint} cards={cards} />}
+      {sprint.state !== 'planned' && cards.length + carried.length > 0 && (
+        <SprintBurndown sprint={sprint} cards={[...cards, ...carried]} />
+      )}
       <div className="sprint__rows">
         {cards.length === 0 && (
           <p className="sprints__empty">{readOnly || isClosed ? 'Keine Aufgaben.' : 'Aufgaben hierher ziehen.'}</p>

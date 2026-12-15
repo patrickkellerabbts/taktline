@@ -92,7 +92,7 @@ export function RetroView({ data }: { data: RetroData }) {
           <div className="retro__lists">
             <IncrementList title="Erledigt (Inkrement)" items={increment.done} />
             <IncrementList
-              title={sprint.state === 'closed' ? 'Nicht fertig, zurück ins Backlog' : 'Noch offen'}
+              title={sprint.state === 'closed' ? 'Nicht fertig' : 'Noch offen'}
               items={increment.open}
               muted
             />
