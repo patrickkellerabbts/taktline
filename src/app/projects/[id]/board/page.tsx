@@ -67,6 +67,7 @@ export default async function BoardPage({ params, searchParams }: Props) {
           initialView={view === 'mine' || view === 'tasks' || view === 'flow' ? view : 'cards'}
           currentGitlabUserId={user?.gitlabUserId ?? null}
           definitionOfDone={commitments?.definitionOfDone ?? []}
+          dodBlocks={commitments?.dodBlocks ?? []}
           wipLimits={parseWipLimits(wipRow?.wipLimits)}
           flow={flow}
         />

@@ -1,10 +1,12 @@
 // Velocity aus abgeschlossenen Sprints. Ohne Server-Abhängigkeiten, damit
 // auch Browser-Komponenten die Typen und Konstanten nutzen können.
+import type { DodBlock } from './dod-blocks';
 import type { SprintInfo } from './sprints';
 
 export type Commitments = {
   productGoal: string | null;
   definitionOfDone: string[];
+  dodBlocks: DodBlock[];
 };
 
 /** Wie viele abgeschlossene Sprints in den Durchschnitt eingehen. */

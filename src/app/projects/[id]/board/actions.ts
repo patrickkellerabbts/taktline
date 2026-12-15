@@ -8,6 +8,8 @@ import { prisma } from '@/lib/db';
 import { getGitlabClientForUser } from '@/lib/gitlab/client';
 import { parseGanttMeta, serializeGanttMeta, stripGanttMeta, type GanttMeta } from '@/lib/gitlab/meta';
 import { markSelfPush } from '@/lib/gitlab/self-push';
+import { refreshStoryDod } from '@/lib/gitlab/sync';
+import { parseDodBlocks } from '@/lib/agile/dod-blocks';
 import { GitlabTokenExpiredError } from '@/lib/auth/encrypted-adapter';
 import { logger } from '@/lib/logger';
 import {
@@ -24,7 +26,7 @@ import {
   sprintNumberOf,
   type BoardColumnId,
 } from '@/lib/agile/board';
-import { buildStoryDescription, mergeCriteria, parseStoryDescription } from '@/lib/agile/story';
+import { buildStoryDescription, mergeCriteria, openDoneItems, parseStoryDescription, type StoryCriterion } from '@/lib/agile/story';
 import { recordBoardSnapshot } from '@/lib/agile/flow';
 
 type ActionResult<T = object> =
@@ -81,12 +83,19 @@ function gitlabAssignees(input: unknown) {
  * Verschiebt eine Karte. `orderedIds` ist die neue Reihenfolge der Zielspalte
  * inklusive der Karte selbst. Die Reihenfolge bleibt in der App-DB; nach GitLab
  * geht nur ein Spaltenwechsel, sonst würde jedes Sortieren Issues anfassen.
+ *
+ * Eine Story kommt nur nach Done, wenn ihre DoD, ihre Akzeptanzkriterien und
+ * ihre Tasks erledigt sind. Sonst braucht es eine Begründung (`doneCheck.reason`),
+ * die als Kommentar am Issue und im Audit-Log landet. Die allgemeine DoD des
+ * Projekts bestätigt der Done-Dialog; nicht bestätigte Punkte kommen als
+ * `doneCheck.unconfirmed` mit und zählen ebenfalls als offen.
  */
 export async function moveBoardCardAction(
   projectId: string,
   workPackageId: string,
   target: BoardColumnId,
   orderedIds: string[],
+  doneCheck?: { unconfirmed: string[]; reason: string },
 ): Promise<ActionResult> {
   const session = await auth();
   if (!session?.user?.id) return { ok: false, error: 'Nicht angemeldet' };
@@ -98,8 +107,9 @@ export async function moveBoardCardAction(
       gitlabIssueIid: true,
       stateCache: true,
       labelsCache: true,
+      descriptionCache: true,
       isSummary: true,
-      project: { select: { gitlabProjectId: true } },
+      project: { select: { gitlabProjectId: true, dodBlocks: true } },
     },
   });
   if (!wp) return { ok: false, error: 'Karte nicht gefunden' };
@@ -107,6 +117,35 @@ export async function moveBoardCardAction(
 
   const names = labelNames(wp.labelsCache);
   const from = columnForIssue(wp.stateCache, names);
+  let open: string[] = [];
+  if (target === 'done' && from !== 'done' && isStory(names)) {
+    let description = wp.descriptionCache;
+    const autoTexts = parseDodBlocks(wp.project.dodBlocks).flatMap((b) => (b.auto ? [b.text] : []));
+    if (parseStoryDescription(stripGanttMeta(description)).dod.some((c) => !c.done && autoTexts.includes(c.text))) {
+      // Merge und Pipeline erreichen Taktline nicht per Webhook: vor dem Urteil frisch abgleichen.
+      try {
+        const client = await getGitlabClientForUser(session.user.id);
+        await refreshStoryDod(client, wp.project.gitlabProjectId, workPackageId);
+        description =
+          (await prisma.workPackage.findUnique({ where: { id: workPackageId }, select: { descriptionCache: true } }))
+            ?.descriptionCache ?? description;
+      } catch (err) {
+        logger.warn({ err: err instanceof Error ? err.message : String(err), workPackageId }, 'DoD-Abgleich vor Done fehlgeschlagen');
+      }
+    }
+    const tasks = await prisma.workPackage.findMany({
+      where: { storyId: workPackageId, isTask: true, deletedAt: null },
+      select: { gitlabIssueIid: true, titleCache: true, stateCache: true },
+    });
+    open = openDoneItems(
+      parseStoryDescription(stripGanttMeta(description)),
+      tasks.map((t) => ({ iid: t.gitlabIssueIid, title: t.titleCache, done: t.stateCache === 'closed' })),
+    ).concat((doneCheck?.unconfirmed ?? []).map((item) => `DoD Projekt: ${item}`));
+  }
+  const reason = doneCheck?.reason.trim() ?? '';
+  if (open.length > 0 && !reason) {
+    return { ok: false, error: `Noch nicht fertig: ${open.join('; ')}. Nach Done nur mit Begründung.` };
+  }
   const { add, remove } = planColumnLabels(names, target);
   const nextState = target === 'done' ? 'closed' : 'opened';
   const stateChanged = nextState !== wp.stateCache;
@@ -130,6 +169,14 @@ export async function moveBoardCardAction(
         wp.gitlabIssueIid,
         payload,
       )) as unknown as { labels?: unknown; closed_at?: string | null };
+
+      if (open.length > 0) {
+        await client.IssueNotes.create(
+          wp.project.gitlabProjectId,
+          wp.gitlabIssueIid,
+          `Nach Done verschoben, obwohl noch offen:\n\n${open.map((o) => `- ${o}`).join('\n')}\n\n**Begründung:** ${reason}`,
+        );
+      }
 
       labelsCache = Array.isArray(issue.labels)
         ? labelNames(issue.labels).map((name) => ({ name }))
@@ -167,7 +214,11 @@ export async function moveBoardCardAction(
             // `state` nur bei echtem Wechsel: die Velocity in /reports zählt
             // jeden Eintrag mit after.state = "closed" als Schliessung.
             before: { column: from, ...(stateChanged ? { state: wp.stateCache } : {}) },
-            after: { column: target, ...(stateChanged ? { state: nextState } : {}) },
+            after: {
+              column: target,
+              ...(stateChanged ? { state: nextState } : {}),
+              ...(open.length > 0 ? { override: reason, open } : {}),
+            },
           },
         });
       }
@@ -192,6 +243,7 @@ const StoryInputSchema = z
     goal: z.string().trim(),
     benefit: z.string().trim(),
     criteria: z.array(z.string()),
+    dod: z.array(z.string()),
     notes: z.string(),
     storyPoints: z.number().int().min(0, 'Story Points dürfen nicht negativ sein').nullable(),
     sprintNumber: z.number().int().positive().nullable(),
@@ -271,6 +323,7 @@ export async function createStoryAction(
       goal: input.goal,
       benefit: input.benefit,
       criteria: mergeCriteria(input.criteria, []),
+      dod: mergeCriteria(input.dod, []),
       notes: input.notes,
     }),
     meta,
@@ -377,6 +430,7 @@ export async function updateStoryAction(
     goal: input.goal,
     benefit: input.benefit,
     criteria: mergeCriteria(input.criteria, oldFields.criteria),
+    dod: mergeCriteria(input.dod, oldFields.dod),
     notes: input.notes.trim(),
   };
   const textChanged =
@@ -456,6 +510,92 @@ export async function updateStoryAction(
     return { ok: true };
   } catch (err) {
     return failure(err, { workPackageId }, 'Story konnte nicht gespeichert werden');
+  }
+}
+
+/**
+ * Hakt einen Punkt der DoD oder ein Akzeptanzkriterium ab (oder wieder auf).
+ * Liest die Description frisch aus GitLab, damit dort gerade gesetzte Häkchen
+ * nicht verloren gehen. Der Punkt wird über seinen Text gefunden.
+ */
+export async function checkStoryItemAction(
+  workPackageId: string,
+  list: 'criteria' | 'dod',
+  text: string,
+  done: boolean,
+): Promise<ActionResult> {
+  const session = await auth();
+  if (!session?.user?.id) return { ok: false, error: 'Nicht angemeldet' };
+  if (list !== 'criteria' && list !== 'dod') return { ok: false, error: 'Unbekannte Liste' };
+
+  const wp = await prisma.workPackage.findFirst({
+    where: { id: workPackageId, deletedAt: null },
+    select: { gitlabIssueIid: true, labelsCache: true, project: { select: { id: true, gitlabProjectId: true } } },
+  });
+  if (!wp) return { ok: false, error: 'Story nicht gefunden' };
+  if (!isStory(labelNames(wp.labelsCache))) return { ok: false, error: 'Dieses Issue ist keine User Story' };
+
+  try {
+    const client = await getGitlabClientForUser(session.user.id);
+    const issue = (await client.Issues.show(wp.gitlabIssueIid, {
+      projectId: wp.project.gitlabProjectId,
+    })) as unknown as { description: string | null };
+    const fields = parseStoryDescription(stripGanttMeta(issue.description));
+    if (!fields[list].some((c) => c.text === text)) {
+      return { ok: false, error: 'Diesen Punkt gibt es in der Story nicht mehr. Bitte neu laden.' };
+    }
+    fields[list] = fields[list].map((c) => (c.text === text ? { ...c, done } : c));
+    const description = serializeGanttMeta(buildStoryDescription(fields), parseGanttMeta(issue.description) ?? {});
+    if (description !== (issue.description ?? '')) {
+      markSelfPush(wp.gitlabIssueIid, wp.project.id);
+      await client.Issues.edit(wp.project.gitlabProjectId, wp.gitlabIssueIid, { description });
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.workPackage.update({
+        where: { id: workPackageId },
+        data: { descriptionCache: description, lastSyncedAt: new Date() },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: session.user.id,
+          action: 'work_package.update',
+          entityType: 'WorkPackage',
+          entityId: workPackageId,
+          after: { [list]: text, done },
+        },
+      });
+    });
+    revalidateProject(wp.project.id);
+    return { ok: true };
+  } catch (err) {
+    return failure(err, { workPackageId, list }, 'Punkt konnte nicht abgehakt werden');
+  }
+}
+
+/** Knopf „Mit GitLab abgleichen“: MRs frisch holen, DoD-Automatik anwenden. */
+export async function refreshStoryDodAction(
+  workPackageId: string,
+): Promise<ActionResult<{ dod: StoryCriterion[]; criteria: StoryCriterion[] }>> {
+  const session = await auth();
+  if (!session?.user?.id) return { ok: false, error: 'Nicht angemeldet' };
+  const wp = await prisma.workPackage.findFirst({
+    where: { id: workPackageId, deletedAt: null },
+    select: { labelsCache: true, project: { select: { id: true, gitlabProjectId: true } } },
+  });
+  if (!wp) return { ok: false, error: 'Story nicht gefunden' };
+  if (!isStory(labelNames(wp.labelsCache))) return { ok: false, error: 'Dieses Issue ist keine User Story' };
+  try {
+    const client = await getGitlabClientForUser(session.user.id);
+    await refreshStoryDod(client, wp.project.gitlabProjectId, workPackageId);
+    const fresh = await prisma.workPackage.findUniqueOrThrow({
+      where: { id: workPackageId },
+      select: { descriptionCache: true },
+    });
+    const { dod, criteria } = parseStoryDescription(stripGanttMeta(fresh.descriptionCache));
+    revalidateProject(wp.project.id);
+    return { ok: true, dod, criteria };
+  } catch (err) {
+    return failure(err, { workPackageId }, 'Abgleich mit GitLab fehlgeschlagen');
   }
 }
 

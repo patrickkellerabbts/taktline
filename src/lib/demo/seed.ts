@@ -387,6 +387,7 @@ export async function seedDemoData(prisma: PrismaClient): Promise<SeedResult> {
                 goal: w.story.goal,
                 benefit: w.story.benefit,
                 criteria: w.story.criteria.map((text) => ({ text, done: false })),
+                dod: [],
                 notes: '',
               }),
               {

@@ -22,6 +22,7 @@ import { CumulativeFlow } from './CumulativeFlow';
 import { AssigneeAvatars } from '@/components/gantt/AssigneeAvatars';
 import { BOARD_COLUMNS, type BoardColumnId } from '@/lib/agile/board';
 import type { StoryFields } from '@/lib/agile/story';
+import type { DodBlock } from '@/lib/agile/dod-blocks';
 import type { SprintInfo } from '@/lib/agile/sprints';
 import { StoryDialog } from './StoryDialog';
 import { TaskBoard } from './TaskBoard';
@@ -78,6 +79,8 @@ type Props = {
   readOnly?: boolean;
   /** Wird abgefragt, wenn eine Story nach Done wandert. */
   definitionOfDone?: string[];
+  /** Vorlagen für die DoD neuer Stories (Scrum-Rahmen). */
+  dodBlocks?: DodBlock[];
   /** Kanban: höchstens so viele Karten gleichzeitig pro Spalte. */
   wipLimits?: WipLimits;
   /** Tagesstände für das Cumulative Flow Diagram. */
@@ -123,6 +126,7 @@ export function BoardView({
   currentGitlabUserId = null,
   readOnly = false,
   definitionOfDone = [],
+  dodBlocks = [],
   wipLimits = {},
   flow = [],
 }: Props) {
@@ -202,9 +206,12 @@ export function BoardView({
     const next = [...without.slice(0, insertAt), moved, ...without.slice(insertAt)];
 
     // Eine Story ist erst fertig, wenn sie die Definition of Done erfüllt.
-    // Nachgefragt wird, gesperrt nicht: Das entscheidet das Team.
+    // Offenes sperrt; übersteuern geht nur mit Begründung.
     const hasChecklist =
-      definitionOfDone.length > 0 || (card.story?.criteria.length ?? 0) > 0 || card.tasks.length > 0;
+      definitionOfDone.length > 0 ||
+      (card.story?.criteria.length ?? 0) > 0 ||
+      (card.story?.dod.length ?? 0) > 0 ||
+      card.tasks.length > 0;
     if (target === 'done' && card.column !== 'done' && card.isStory && hasChecklist) {
       setDoneCheck({ card, next });
       return;
@@ -269,13 +276,18 @@ export function BoardView({
     return () => window.clearTimeout(timer);
   }, [initialTaskId]);
 
-  function commitMove(card: BoardCard, target: BoardColumnId, next: BoardCard[]) {
+  function commitMove(
+    card: BoardCard,
+    target: BoardColumnId,
+    next: BoardCard[],
+    doneCheck?: { unconfirmed: string[]; reason: string },
+  ) {
     const previous = cards;
     setCards(next);
     setError(null);
     startTransition(async () => {
       const orderedIds = next.filter((c) => c.column === target).map((c) => c.id);
-      const result = await moveBoardCardAction(projectId, card.id, target, orderedIds);
+      const result = await moveBoardCardAction(projectId, card.id, target, orderedIds, doneCheck);
       if (!result.ok) {
         setCards(previous);
         setError(result.error);
@@ -460,6 +472,7 @@ export function BoardView({
           people={people}
           projectLabels={projectLabels}
           sprints={sprints}
+          dodBlocks={dodBlocks}
           defaultSprintNumber={
             selectedSprint && selectedSprint.state !== 'closed' ? selectedSprint.number : null
           }
@@ -476,8 +489,8 @@ export function BoardView({
           card={doneCheck.card}
           definitionOfDone={definitionOfDone}
           onCancel={() => setDoneCheck(null)}
-          onConfirm={() => {
-            commitMove(doneCheck.card, 'done', doneCheck.next);
+          onConfirm={(check) => {
+            commitMove(doneCheck.card, 'done', doneCheck.next, check);
             setDoneCheck(null);
           }}
         />
@@ -487,8 +500,9 @@ export function BoardView({
 }
 
 /**
- * Fragt beim Verschieben nach Done die Definition of Done und die
- * Akzeptanzkriterien ab. Offene Punkte warnen, sperren aber nicht.
+ * Fragt beim Verschieben nach Done die allgemeine DoD, die DoD der Story, die
+ * Akzeptanzkriterien und die Tasks ab. Ist etwas offen, geht es nur mit
+ * Begründung weiter; der Server prüft das noch einmal.
  */
 function DoneCheckDialog({
   card,
@@ -499,14 +513,18 @@ function DoneCheckDialog({
   card: BoardCard;
   definitionOfDone: string[];
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (check: { unconfirmed: string[]; reason: string }) => void;
 }) {
   const [checked, setChecked] = useState<boolean[]>(() => definitionOfDone.map(() => false));
+  const [reason, setReason] = useState('');
   const criteria = card.story?.criteria ?? [];
+  const storyDod = card.story?.dod ?? [];
   const openCriteria = criteria.filter((c) => !c.done).length;
+  const openStoryDod = storyDod.filter((c) => !c.done).length;
   const openDod = checked.filter((c) => !c).length;
   const openTasks = card.tasks.filter((t) => t.column !== 'done');
-  const allMet = openDod === 0 && openCriteria === 0 && openTasks.length === 0;
+  const allMet = openDod === 0 && openStoryDod === 0 && openCriteria === 0 && openTasks.length === 0;
+  const canConfirm = allMet || reason.trim() !== '';
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -550,6 +568,22 @@ function DoneCheckDialog({
               ))}
             </fieldset>
           )}
+          {storyDod.length > 0 && (
+            <div className="done-check__group">
+              <div className="done-check__legend">
+                DoD dieser Story <span className="mono tabnum">{storyDod.length - openStoryDod}/{storyDod.length}</span>
+              </div>
+              {storyDod.map((c, i) => (
+                <div key={i} className="done-check__item" data-open={c.done ? undefined : ''}>
+                  {c.done ? <Check size={13} /> : <Square size={13} />}
+                  {c.text}
+                </div>
+              ))}
+              {openStoryDod > 0 && (
+                <div className="done-check__note">Offene Punkte hakst du in der Story ab, sobald sie erfüllt sind.</div>
+              )}
+            </div>
+          )}
           {criteria.length > 0 && (
             <div className="done-check__group">
               <div className="done-check__legend">
@@ -583,12 +617,29 @@ function DoneCheckDialog({
             <div role="status" className="done-check__warn">
               {[
                 openDod > 0 && `${openDod} ${openDod === 1 ? 'Punkt' : 'Punkte'} der DoD nicht bestätigt`,
+                openStoryDod > 0 && `${openStoryDod} ${openStoryDod === 1 ? 'Punkt' : 'Punkte'} der Story-DoD offen`,
                 openCriteria > 0 && `${openCriteria} ${openCriteria === 1 ? 'Kriterium' : 'Kriterien'} offen`,
                 openTasks.length > 0 && `${openTasks.length} ${openTasks.length === 1 ? 'Task' : 'Tasks'} offen`,
               ]
                 .filter(Boolean)
                 .join(' · ')}
-              . Eine unfertige Story gehört eigentlich zurück ins Product Backlog.
+              . Eine unfertige Story gehört eigentlich zurück ins Product Backlog. Nach Done geht sie nur mit
+              Begründung; diese steht danach als Kommentar am Issue.
+            </div>
+          )}
+          {!allMet && (
+            <div className="story-dialog__field">
+              <label className="label" htmlFor="done-check-reason">
+                Begründung*
+              </label>
+              <textarea
+                id="done-check-reason"
+                className="story-dialog__textarea"
+                rows={2}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="z. B. Review entfällt, mit Dozent abgesprochen"
+              />
             </div>
           )}
         </div>
@@ -596,9 +647,16 @@ function DoneCheckDialog({
           <button type="button" className="btn btn--sm" onClick={onCancel}>
             Abbrechen
           </button>
-          <button type="button" className={`btn btn--sm${allMet ? ' btn--primary' : ''}`} onClick={onConfirm}>
+          <button
+            type="button"
+            className={`btn btn--sm${allMet ? ' btn--primary' : ''}`}
+            disabled={!canConfirm}
+            onClick={() =>
+              onConfirm({ unconfirmed: definitionOfDone.filter((_, i) => !checked[i]), reason: allMet ? '' : reason })
+            }
+          >
             <Check size={12} />
-            {allMet ? 'Als erledigt markieren' : 'Trotzdem erledigt'}
+            {allMet ? 'Als erledigt markieren' : 'Mit Begründung erledigt'}
           </button>
         </div>
       </div>
@@ -758,6 +816,8 @@ function DraggableCard({
 function CardBody({ card, dragging = false }: { card: BoardCard; dragging?: boolean }) {
   const criteria = card.story?.criteria ?? [];
   const criteriaDone = criteria.filter((c) => c.done).length;
+  const dod = card.story?.dod ?? [];
+  const dodDone = dod.filter((c) => c.done).length;
   const progress = taskProgress(card.tasks);
   const closeHint = storyCloseHint(card.column, progress);
   return (
@@ -801,6 +861,15 @@ function CardBody({ card, dragging = false }: { card: BoardCard; dragging?: bool
         {criteria.length > 0 && (
           <span className="mono tabnum" title="Erfüllte Akzeptanzkriterien">
             {criteriaDone}/{criteria.length} ✓
+          </span>
+        )}
+        {dod.length > 0 && (
+          <span
+            className="mono tabnum board__dod"
+            data-complete={dodDone === dod.length ? '' : undefined}
+            title={dod.map((c) => `${c.done ? '✓' : '○'} ${c.text}`).join('\n')}
+          >
+            DoD {dodDone}/{dod.length}
           </span>
         )}
         <div style={{ flex: 1 }} />
@@ -870,6 +939,19 @@ function StoryDetails({
                 {story.criteria.map((c) => (
                   <li key={c.text} style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
                     {c.done ? <Check size={12} aria-label="erfüllt" /> : <Square size={12} aria-label="offen" />}
+                    <span>{c.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {story.dod.length > 0 && (
+            <div>
+              <span className="label">Definition of Done</span>
+              <ul className="story-details__criteria">
+                {story.dod.map((c) => (
+                  <li key={c.text} style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
+                    {c.done ? <Check size={12} aria-label="erledigt" /> : <Square size={12} aria-label="offen" />}
                     <span>{c.text}</span>
                   </li>
                 ))}

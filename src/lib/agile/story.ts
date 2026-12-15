@@ -8,7 +8,15 @@
 //   - [ ] Termin wählbar
 //   - [x] Vorschau vorhanden
 //
+//   ### Definition of Done
+//
+//   - [x] Code fertig
+//   - [ ] Review im Merge Request
+//
 //   <freie Notizen>
+//
+// Die Definition of Done der Story gilt zusätzlich zur allgemeinen DoD des
+// Projekts. So braucht nicht jede Story jeden Schritt (z. B. kein Review).
 //
 // Was nicht diesem Muster folgt, landet beim Parsen in `notes` — fremder Text
 // geht also nie verloren. Der gantt-meta-Block wird vorher abgetrennt.
@@ -20,10 +28,12 @@ export type StoryFields = {
   goal: string;
   benefit: string;
   criteria: StoryCriterion[];
+  dod: StoryCriterion[];
   notes: string;
 };
 
 const CRITERIA_HEADING = '### Akzeptanzkriterien';
+const DOD_HEADING = '### Definition of Done';
 const SENTENCE_RE = /^\*\*Als\*\* (.+?) \*\*möchte ich\*\* (.+?)(?:, \*\*damit\*\* (.+?))?\.\s*$/;
 const CHECKBOX_RE = /^- \[( |x|X)\] (.+?)\s*$/;
 
@@ -39,12 +49,15 @@ export function buildStoryDescription(fields: StoryFields): string {
   if (role && goal) {
     parts.push(`**Als** ${role} **möchte ich** ${goal}${benefit ? `, **damit** ${benefit}` : ''}.`);
   }
-  const criteria = fields.criteria
-    .map((c) => ({ text: c.text.replace(/\s+/g, ' ').trim(), done: c.done }))
-    .filter((c) => c.text);
-  if (criteria.length > 0) {
-    const lines = criteria.map((c) => `- [${c.done ? 'x' : ' '}] ${c.text}`);
-    parts.push(`${CRITERIA_HEADING}\n\n${lines.join('\n')}`);
+  for (const [heading, list] of [
+    [CRITERIA_HEADING, fields.criteria],
+    [DOD_HEADING, fields.dod],
+  ] as const) {
+    const lines = list
+      .map((c) => ({ text: c.text.replace(/\s+/g, ' ').trim(), done: c.done }))
+      .filter((c) => c.text)
+      .map((c) => `- [${c.done ? 'x' : ' '}] ${c.text}`);
+    if (lines.length > 0) parts.push(`${heading}\n\n${lines.join('\n')}`);
   }
   const notes = fields.notes.trim();
   if (notes) parts.push(notes);
@@ -53,7 +66,7 @@ export function buildStoryDescription(fields: StoryFields): string {
 
 /** Erwartet die Description ohne gantt-meta-Block (siehe stripGanttMeta). */
 export function parseStoryDescription(markdown: string | null | undefined): StoryFields {
-  const fields: StoryFields = { role: '', goal: '', benefit: '', criteria: [], notes: '' };
+  const fields: StoryFields = { role: '', goal: '', benefit: '', criteria: [], dod: [], notes: '' };
   const lines = (markdown ?? '').replace(/\r\n/g, '\n').split('\n');
   const rest: string[] = [];
 
@@ -68,7 +81,9 @@ export function parseStoryDescription(markdown: string | null | undefined): Stor
   }
 
   for (; i < lines.length; i++) {
-    if (fields.criteria.length === 0 && lines[i].trim() === CRITERIA_HEADING) {
+    const heading = lines[i].trim();
+    const key = heading === CRITERIA_HEADING ? 'criteria' : heading === DOD_HEADING ? 'dod' : null;
+    if (key && fields[key].length === 0) {
       let j = i + 1;
       while (j < lines.length && !lines[j].trim()) j++;
       const criteria: StoryCriterion[] = [];
@@ -78,7 +93,7 @@ export function parseStoryDescription(markdown: string | null | undefined): Stor
         criteria.push({ text: match[2], done: match[1] !== ' ' });
       }
       if (criteria.length > 0) {
-        fields.criteria = criteria;
+        fields[key] = criteria;
         i = j - 1;
         continue;
       }
@@ -97,4 +112,19 @@ export function mergeCriteria(texts: readonly string[], previous: readonly Story
     .map((t) => t.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
     .map((text) => ({ text, done: done.has(text) }));
+}
+
+/**
+ * Was eine Story noch von Done trennt: offene Punkte ihrer Definition of Done,
+ * offene Akzeptanzkriterien und offene Tasks. Leer = fertig.
+ */
+export function openDoneItems(
+  fields: Pick<StoryFields, 'criteria' | 'dod'>,
+  tasks: ReadonlyArray<{ iid: number; title: string; done: boolean }>,
+): string[] {
+  return [
+    ...fields.dod.filter((c) => !c.done).map((c) => `DoD: ${c.text}`),
+    ...fields.criteria.filter((c) => !c.done).map((c) => `Akzeptanzkriterium: ${c.text}`),
+    ...tasks.filter((t) => !t.done).map((t) => `Task #${t.iid}: ${t.title}`),
+  ];
 }

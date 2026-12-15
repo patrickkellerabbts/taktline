@@ -1,7 +1,8 @@
 'use server';
 
 import { auth } from '@/auth';
-import { setDefinitionOfDone, setProductGoal } from '@/lib/agile/frame-ops';
+import { setDefinitionOfDone, setDodBlocks, setProductGoal } from '@/lib/agile/frame-ops';
+import type { DodBlock } from '@/lib/agile/dod-blocks';
 import { prisma } from '@/lib/db';
 import { getGitlabClientForUser } from '@/lib/gitlab/client';
 import { GitlabTokenExpiredError } from '@/lib/auth/encrypted-adapter';
@@ -144,6 +145,13 @@ export async function updateProductGoalAction(projectId: string, raw: string): P
   const session = await auth();
   if (!session?.user?.id) return { ok: false, error: 'Nicht angemeldet' };
   const result = await setProductGoal({ userId: session.user.id }, projectId, raw);
+  return result.ok ? { ok: true } : result;
+}
+
+export async function updateDodBlocksAction(projectId: string, blocks: DodBlock[]): Promise<ActionResult> {
+  const session = await auth();
+  if (!session?.user?.id) return { ok: false, error: 'Nicht angemeldet' };
+  const result = await setDodBlocks({ userId: session.user.id }, projectId, blocks);
   return result.ok ? { ok: true } : result;
 }
 

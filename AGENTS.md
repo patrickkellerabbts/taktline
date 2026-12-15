@@ -85,7 +85,16 @@ Das Kanban-Board liest ausschliesslich GitLab-native Felder. Wer Issues per API 
 
 - [ ] Termin wählbar
 - [x] Vorschau vorhanden
+
+### Definition of Done
+
+- [x] Code fertig
+- [ ] Review im Merge Request
 ```
+
+- **Definition of Done pro Story** (optional) gilt zusätzlich zur allgemeinen DoD des Projekts, damit nicht jede Story jeden Schritt braucht. Abgehakt wird im Story-Dialog, mit `check` oder direkt in GitLab.
+- **DoD-Bausteine** (Scrum-Rahmen, Taktline-DB) sind Vorlagen dafür; beim Anlegen einer Story im Board sind alle vorgewählt. Ein Baustein mit Automatik (`mr-merged`, `pipeline-green`) lässt Taktline die Zeile mit **gleichem Text** selbst abhaken, sobald alle nicht geschlossenen Merge Requests der Story und ihrer Tasks gemergt bzw. grün sind. Das läuft nach jedem MR-Sync eines Issues, beim Knopf „Mit GitLab abgleichen“ und vor jedem Verschieben nach Done; ein Häkchen nimmt die Automatik nie weg.
+- **Nach Done** kommt eine Story nur, wenn ihre DoD, ihre Akzeptanzkriterien und ihre Tasks erledigt sind (im Board auch die bestätigte allgemeine DoD). Sonst braucht es eine Begründung; sie steht danach als Kommentar am Issue. Wer das Issue direkt in GitLab schliesst, umgeht diese Sperre.
 
 ## Projektstrukturplan (PSP)
 

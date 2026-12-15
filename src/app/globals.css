@@ -1167,7 +1167,7 @@ a.sprint-row__title:hover { text-decoration: underline; }
 
 /* ─── Scrum-Rahmen auf der Sprints-Seite ─────────────────────────────────── */
 
-.scrum-frame { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; flex-shrink: 0; }
+.scrum-frame { display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr)); gap: 12px; flex-shrink: 0; }
 .scrum-frame__card { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .scrum-frame__hd { display: flex; align-items: center; gap: 6px; min-height: 22px; }
 .scrum-frame__title { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-ink-3); cursor: help; }
@@ -1177,6 +1177,10 @@ a.sprint-row__title:hover { text-decoration: underline; }
 .scrum-frame__dod { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
 .scrum-frame__dod li { display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; }
 .scrum-frame__dod svg { flex-shrink: 0; color: var(--color-status-done); position: relative; top: 1px; }
+.scrum-frame__auto { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding: 0 5px; border-radius: 999px; background: var(--color-surface-3); color: var(--color-ink-3); font-size: 11px; white-space: nowrap; }
+.scrum-frame__auto svg { color: inherit; top: 0; }
+.scrum-frame__blocks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.scrum-frame__block-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
 .scrum-frame__edit-ft { display: flex; gap: 6px; justify-content: flex-end; }
 .scrum-frame__kpi { font-size: 12px; color: var(--color-ink-2); }
 .scrum-frame__kpi .mono { font-weight: 700; color: var(--color-ink); font-size: 14px; }
@@ -1200,6 +1204,8 @@ a.sprint-row__title:hover { text-decoration: underline; }
 
 /* Definition-of-Done-Abfrage beim Verschieben nach Done */
 .done-check { max-width: 480px; }
+.board__dod { color: var(--color-ink-3); }
+.board__dod[data-complete] { color: var(--color-status-done); }
 .done-check__title { font-weight: 600; font-size: 13.5px; }
 .done-check__group { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .done-check__group legend, .done-check__legend {

@@ -3,8 +3,11 @@ import type { IssueSchema, MilestoneSchema } from '@gitbeaker/rest';
 import { prisma } from '@/lib/db';
 import { logger } from '@/lib/logger';
 import type { GitlabClient } from './client';
-import { isUnscheduledStory, labelNames } from '@/lib/agile/board';
-import { parseGanttMeta, syncedStoryPoints } from './meta';
+import { isStory, isUnscheduledStory, labelNames } from '@/lib/agile/board';
+import { applyAutoDod, parseDodBlocks } from '@/lib/agile/dod-blocks';
+import { buildStoryDescription, parseStoryDescription } from '@/lib/agile/story';
+import { parseGanttMeta, serializeGanttMeta, stripGanttMeta, syncedStoryPoints } from './meta';
+import { markSelfPush } from './self-push';
 
 type Tx = Prisma.TransactionClient | PrismaClient;
 
@@ -890,6 +893,97 @@ export async function syncWorkPackageMergeRequests(
       await tx.workPackageMr.createMany({ data: records });
     }
   });
+
+  // Neue MR-Stände können DoD-Zeilen der Story belegen (auch über ihre Tasks).
+  try {
+    await autoCheckStoryDod(client, gitlabProjectId, workPackageId);
+  } catch (err) {
+    logger.warn({ err: String(err), workPackageId }, 'DoD-Automatik fehlgeschlagen');
+  }
+}
+
+// ── DoD-Automatik ──────────────────────────────────────────────────────
+// Zeilen der Story-DoD, die aus einem Baustein mit Automatik stammen (gleicher
+// Text), hakt Taktline selbst ab, sobald die Merge Requests der Story und ihrer
+// Tasks es belegen. Ein Häkchen nimmt die Automatik nie weg.
+
+/** Story zu einem WP (die Story selbst oder die Story eines Tasks); hakt ab, was belegt ist. */
+export async function autoCheckStoryDod(
+  client: GitlabClient,
+  gitlabProjectId: number,
+  workPackageId: string,
+): Promise<boolean> {
+  const wp = await prisma.workPackage.findUnique({
+    where: { id: workPackageId },
+    select: { id: true, storyId: true, isTask: true },
+  });
+  const storyId = wp?.isTask ? wp.storyId : wp?.id;
+  if (!storyId) return false;
+  const story = await prisma.workPackage.findFirst({
+    where: { id: storyId, deletedAt: null },
+    select: {
+      gitlabIssueIid: true,
+      labelsCache: true,
+      descriptionCache: true,
+      project: { select: { id: true, dodBlocks: true } },
+    },
+  });
+  if (!story || !isStory(labelNames(story.labelsCache))) return false;
+  const blocks = parseDodBlocks(story.project.dodBlocks).filter((b) => b.auto);
+  const cached = parseStoryDescription(stripGanttMeta(story.descriptionCache)).dod;
+  if (!cached.some((c) => !c.done && blocks.some((b) => b.text === c.text))) return false;
+
+  const mrs = await prisma.workPackageMr.findMany({
+    where: { workPackage: { OR: [{ id: storyId }, { storyId, isTask: true, deletedAt: null }] } },
+    select: { state: true, pipelineStatus: true },
+  });
+  if (JSON.stringify(applyAutoDod(cached, blocks, mrs)) === JSON.stringify(cached)) return false;
+
+  // Frisch aus GitLab, damit dort gerade gesetzte Häkchen nicht verloren gehen.
+  const issue = (await client.Issues.show(story.gitlabIssueIid, { projectId: gitlabProjectId })) as unknown as {
+    description: string | null;
+  };
+  const meta = parseGanttMeta(issue.description);
+  if (!meta && /<!--\s*gantt-meta:v\d+/.test(issue.description ?? '')) return false;
+  const fields = parseStoryDescription(stripGanttMeta(issue.description));
+  const dod = applyAutoDod(fields.dod, blocks, mrs);
+  const description = serializeGanttMeta(buildStoryDescription({ ...fields, dod }), meta ?? {});
+  if (description === (issue.description ?? '')) return false;
+
+  markSelfPush(story.gitlabIssueIid, story.project.id);
+  await client.Issues.edit(gitlabProjectId, story.gitlabIssueIid, { description });
+  const checked = dod.filter((c, i) => c.done && !fields.dod[i].done).map((c) => c.text);
+  await prisma.$transaction([
+    prisma.workPackage.update({ where: { id: storyId }, data: { descriptionCache: description, lastSyncedAt: new Date() } }),
+    prisma.auditLog.create({
+      data: {
+        userId: null,
+        action: 'work_package.update',
+        entityType: 'WorkPackage',
+        entityId: storyId,
+        after: { dodAuto: checked },
+      },
+    }),
+  ]);
+  logger.info({ storyId, checked }, 'DoD-Zeilen automatisch abgehakt');
+  return true;
+}
+
+/**
+ * Holt die MRs der Story und ihrer Tasks frisch aus GitLab und wendet danach die
+ * DoD-Automatik an. Für den Moment vor Done und den Knopf „Mit GitLab abgleichen“:
+ * Merge- und Pipeline-Ereignisse erreichen Taktline sonst erst beim nächsten Sync.
+ */
+export async function refreshStoryDod(client: GitlabClient, gitlabProjectId: number, storyId: string): Promise<void> {
+  const tasks = await prisma.workPackage.findMany({
+    where: { storyId, isTask: true, deletedAt: null },
+    select: { id: true, gitlabIssueIid: true },
+  });
+  const story = await prisma.workPackage.findUniqueOrThrow({ where: { id: storyId }, select: { gitlabIssueIid: true } });
+  // Die Story zuletzt: ihr Sync sieht dann alle frischen Task-MRs.
+  for (const wp of [...tasks, { id: storyId, gitlabIssueIid: story.gitlabIssueIid }]) {
+    await syncWorkPackageMergeRequests(client, gitlabProjectId, wp.id, wp.gitlabIssueIid);
+  }
 }
 
 // Bulk-Variante für Initial-Sync. Sequenziell um GitLab-Rate-Limits zu
