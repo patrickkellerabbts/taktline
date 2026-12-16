@@ -7,7 +7,8 @@ import type { SprintInfo } from '@/lib/agile/sprints';
 // Sprint-Burndown: Was ist am Ende jedes Tages noch offen, gegen die Ideallinie.
 // Gerechnet aus den Abschlusszeitpunkten in GitLab, deshalb ohne tägliche
 // Schnappschüsse. Grenze: Der Umfang ist der heutige. Wer mitten im Sprint
-// Tasks ergänzt oder neu schätzt, verschiebt die ganze Kurve.
+// Tasks ergänzt oder neu schätzt, verschiebt die ganze Kurve. Was beim Abschluss
+// unerledigt war, gehört weiter dazu (lib/agile/sprint-scope.ts).
 //
 // Drei Einheiten: Stunden (Task-Schätzungen), Tasks (Anzahl, braucht keine
 // Schätzung) und Story Points. SP fallen erst, wenn die ganze Story fertig
@@ -96,6 +97,9 @@ export function SprintBurndown({ sprint, cards }: { sprint: SprintInfo; cards: B
   const actual = points.filter((p) => p.remaining !== null);
   const lastActual = actual.at(-1);
   const pathActual = actual.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.remaining as number).toFixed(1)}`).join(' ');
+  // Endet die Ist-Kurve am letzten Tag nahe null, stünden beide Namen übereinander.
+  const labelsCollide =
+    lastActual !== undefined && actual.length === points.length && y(0) - y(lastActual.remaining as number) < 10;
   const shown = hover === null ? null : points[hover];
   const behind = lastActual && lastActual.remaining !== null && lastActual.remaining > lastActual.ideal + total * 0.1;
 
@@ -143,7 +147,7 @@ export function SprintBurndown({ sprint, cards }: { sprint: SprintInfo; cards: B
           </g>
         ))}
         <line x1={x(0)} y1={y(total)} x2={x(points.length - 1)} y2={y(0)} className="burndown__ideal" />
-        <text x={x(points.length - 1) + 6} y={y(0) + 3} className="burndown__label">
+        <text x={x(points.length - 1) + 6} y={y(0) + (labelsCollide ? 14 : 3)} className="burndown__label">
           Ideal
         </text>
         {actual.length > 0 && <path d={pathActual} className="burndown__actual" />}

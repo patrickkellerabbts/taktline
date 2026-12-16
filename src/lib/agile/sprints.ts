@@ -2,6 +2,7 @@
 // ist dort filterbar. Name, Ziel und Daten kennt nur die App-DB. Die Nummer ist
 // fest, damit Umbenennen keine Issues anfasst.
 import { prisma } from '@/lib/db';
+import { parseCarriedOver, type CarriedOver } from './sprint-scope';
 
 export type SprintInfo = {
   id: string;
@@ -13,6 +14,8 @@ export type SprintInfo = {
   state: 'planned' | 'active' | 'closed';
   completedPoints: number | null;
   completedCount: number | null;
+  /** Unerledigtes beim Abschluss; null, wenn nicht festgehalten. */
+  carriedOver: CarriedOver[] | null;
 };
 
 export async function loadProjectSprints(projectId: string): Promise<SprintInfo[]> {
@@ -30,5 +33,6 @@ export async function loadProjectSprints(projectId: string): Promise<SprintInfo[
     state: s.state,
     completedPoints: s.completedPoints,
     completedCount: s.completedCount,
+    carriedOver: parseCarriedOver(s.carriedOver),
   }));
 }

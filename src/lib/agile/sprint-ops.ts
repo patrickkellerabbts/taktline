@@ -10,6 +10,7 @@ import { markSelfPush } from '@/lib/gitlab/self-push';
 import { GitlabTokenExpiredError } from '@/lib/auth/encrypted-adapter';
 import { logger } from '@/lib/logger';
 import { labelNames, planSprintLabels, sprintNumberOf } from './board';
+import { mergeCarriedOver, parseCarriedOver, type CarriedOver } from './sprint-scope';
 
 export type Actor = {
   /** Taktline-User für das Audit-Log; null bei Agenten ohne Taktline-Konto. */
@@ -223,6 +224,21 @@ export async function sprintWorkPackages(projectId: string, number: number) {
   return wps.filter((wp) => sprintNumberOf(labelNames(wp.labelsCache)) === number);
 }
 
+/** Punkte und Tasks der offenen Aufgaben, so wie sie jetzt sind. */
+async function carriedOverOf(
+  open: Array<{ id: string; gitlabIssueIid: number; storyPoints: number | null }>,
+): Promise<CarriedOver[]> {
+  const tasks = await prisma.workPackage.findMany({
+    where: { storyId: { in: open.map((wp) => wp.id) }, isTask: true, deletedAt: null },
+    select: { gitlabIssueIid: true, storyId: true },
+  });
+  return open.map((wp) => ({
+    iid: wp.gitlabIssueIid,
+    storyPoints: wp.storyPoints,
+    tasks: tasks.filter((t) => t.storyId === wp.id).map((t) => t.gitlabIssueIid),
+  }));
+}
+
 /** add/remove statt der ganzen Liste: parallele Änderungen in GitLab bleiben erhalten. */
 export async function moveToSprint(
   client: GitlabClient,
@@ -271,6 +287,7 @@ export async function closeSprint(
       projectId: true,
       number: true,
       state: true,
+      carriedOver: true,
       project: { select: { id: true, gitlabProjectId: true } },
     },
   });
@@ -294,6 +311,17 @@ export async function closeSprint(
 
   let moved = 0;
   try {
+    // Vor dem Verschieben: Bricht GitLab ab, kennt der nächste Versuch den Umfang noch.
+    await prisma.sprint.update({
+      where: { id: sprintId },
+      data: {
+        carriedOver: mergeCarriedOver(
+          parseCarriedOver(sprint.carriedOver) ?? [],
+          await carriedOverOf(open),
+          items.map((wp) => wp.gitlabIssueIid),
+        ),
+      },
+    });
     if (open.length > 0) {
       const client = await actor.gitlab();
       for (const wp of open) {
