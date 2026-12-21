@@ -57,10 +57,16 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const CLEARABLE = ['start', 'due', 'progress', 'points', 'parent', 'dod'] as const;
 const CONFIG_FILE = join(homedir(), '.config', 'taktline', 'agent.env');
 const PROJECT_FILE = '.taktline-project';
+// Setzt skill:install beim Bündeln ein (Git-SHA, "-dirty" bei lokalen
+// Änderungen). Fehlt, wenn die CLI per tsx direkt aus dem Repo läuft.
+const CLI_BUILD = process.env.TAKTLINE_CLI_BUILD;
+const UPDATE_HINT = 'im Taktline-Repo auf main "npm run skill:install" ausführen';
 
 const HELP = `Taktline-CLI für Agenten. Ausgabe ist JSON, Fehler stehen auf stderr (Exit-Code 1).
 
 Projekt:
+  version                     Stand dieser CLI und des Taktline-Servers; weichen sie ab,
+                              steht bei jedem Aufruf der Agenten-API ein Hinweis auf stderr
   current                     zeigt das Zielprojekt und woher es stammt
   projects                    Projekte, in denen der Agent Mitglied ist
   link <gruppe/projekt|id>    ordnet das aktuelle Repo einem Projekt zu (${PROJECT_FILE})
@@ -180,6 +186,29 @@ type Issue = {
   id?: number;
   time_stats?: { time_estimate?: number; total_time_spent?: number };
 };
+
+/** Gleicher Stand, auch wenn ein SHA kürzer ist als der andere (CI baut mit dem vollen). */
+function sameBuild(a: string, b: string): boolean {
+  return a.startsWith(b) || b.startsWith(a);
+}
+
+/** null = nicht vergleichbar (CLI aus dem Repo, lokale Änderungen oder Server ohne SHA). */
+function buildsMatch(server: string | null): boolean | null {
+  if (!CLI_BUILD || CLI_BUILD === 'unknown' || CLI_BUILD.endsWith('-dirty')) return null;
+  if (!server || server === 'unknown') return null;
+  return sameBuild(CLI_BUILD, server);
+}
+
+let buildNoted = false;
+/** Einmal pro Aufruf: Weicht der Stand des Servers ab, ist die CLI vermutlich veraltet. */
+function noteServerBuild(response: Response) {
+  if (buildNoted) return;
+  buildNoted = true;
+  const server = response.headers.get('x-taktline-build');
+  if (buildsMatch(server) === false) {
+    console.error(`Hinweis: Taktline läuft mit Stand ${server}, diese CLI ist von ${CLI_BUILD}. Ist der Server neuer: ${UPDATE_HINT}.`);
+  }
+}
 
 function fail(message: string): never {
   throw new CliError(message);
@@ -455,10 +484,31 @@ async function main() {
       headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
+    noteServerBuild(res);
     const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
     if (!res.ok || !data) fail(`Taktline antwortet mit HTTP ${res.status}: ${data?.error ?? 'unbekannter Fehler'}`);
     return data;
   };
+
+  if (command === 'version') {
+    let server: string | null = null;
+    if (taktlineUrl) {
+      try {
+        const res = await fetch(new URL('/api/agent/version', taktlineUrl));
+        server = res.headers.get('x-taktline-build') ?? ((await res.json()) as { build?: string }).build ?? null;
+      } catch {
+        // Server nicht erreichbar: dann bleibt server null.
+      }
+    }
+    const current = buildsMatch(server);
+    print({
+      cli: CLI_BUILD ?? 'dev',
+      server,
+      current,
+      ...(current === false ? { hint: `Ist der Server neuer: ${UPDATE_HINT}` } : {}),
+    });
+    return;
+  }
 
   if (command === 'projects') {
     const projects = (await client.Projects.all({
@@ -608,6 +658,7 @@ async function main() {
       url.searchParams.set('project', String(project));
       // Gleicher Token wie für GitLab: Taktline prüft damit die Projektmitgliedschaft.
       const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      noteServerBuild(response);
       const body = (await response.json().catch(() => null)) as {
         error?: string;
         project?: string;
@@ -659,6 +710,7 @@ async function main() {
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
+      noteServerBuild(response);
       const body = (await response.json().catch(() => null)) as { error?: string } | null;
       if (!response.ok) {
         fail(`Taktline antwortet mit HTTP ${response.status}: ${body?.error ?? 'unbekannter Fehler'}`);

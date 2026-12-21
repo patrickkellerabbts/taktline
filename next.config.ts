@@ -32,6 +32,12 @@ const nextConfig: NextConfig = {
           { key: 'Cache-Control', value: 'no-store' },
         ],
       },
+      {
+        // Die Taktline-CLI vergleicht das mit ihrem eigenen Stand und weist auf
+        // ein fälliges `npm run skill:install` hin.
+        source: '/api/agent/:path*',
+        headers: [{ key: 'X-Taktline-Build', value: buildSha }],
+      },
     ];
   },
   env: {

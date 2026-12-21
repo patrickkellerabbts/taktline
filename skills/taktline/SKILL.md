@@ -37,6 +37,8 @@ TAKTLINE_URL=https://taktline.example.com
 
 Fehlen sie, bitte den Nutzer, die Datei anzulegen. Lies keine Tokens aus anderen Dateien, lass sie dir nicht in den Chat schicken und gib sie nie aus. Findet die CLI ein Projekt nicht (`404`), ist das Agent-Konto dort vermutlich kein Mitglied.
 
+Meldet die CLI auf stderr, dass Taktline einen anderen Stand hat, ist sie vermutlich veraltet. Sag dem Nutzer, dass er im Taktline-Repo auf `main` `npm run skill:install` ausführen soll, und mach mit der Aufgabe weiter. `version` zeigt beide Stände.
+
 ## Arbeitsjournal
 
 `journal` liest die Einträge eines Projekts aus Taktline, optional mit `--person <username>`, `--from` und `--to`. Das Projekt muss dort aktiviert sein.
