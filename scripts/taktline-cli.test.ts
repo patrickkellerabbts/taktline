@@ -29,6 +29,8 @@ let edits: Array<{ iid: number; body: Record<string, unknown> }>;
 let created: Array<Record<string, unknown>>;
 let notes: Array<{ iid: number; body: string }>;
 let agentPosts: Array<Record<string, unknown>>;
+// Stand, den der nachgebaute Taktline-Server meldet (wie X-Taktline-Build in next.config.ts).
+let serverBuild: string | null;
 
 async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   let raw = '';
@@ -44,7 +46,8 @@ before(async () => {
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const json = (status: number, body: unknown) => {
-      res.writeHead(status, { 'Content-Type': 'application/json' });
+      const build = url.pathname.startsWith('/api/agent/') && serverBuild ? { 'X-Taktline-Build': serverBuild } : {};
+      res.writeHead(status, { 'Content-Type': 'application/json', ...build });
       res.end(JSON.stringify(body));
     };
     const one = url.pathname.match(/^\/api\/v4\/projects\/[^/]+\/issues\/(\d+)$/);
@@ -53,6 +56,7 @@ before(async () => {
       notes.push({ iid: Number(note[1]), body: String((await readBody(req)).body) });
       return json(201, { id: 1 });
     }
+    if (url.pathname === '/api/agent/version') return json(200, { build: serverBuild ?? 'unknown' });
     if (url.pathname === '/api/agent/project' && req.method === 'POST') {
       const body = await readBody(req);
       agentPosts.push(body);
@@ -109,6 +113,7 @@ before(async () => {
 after(() => new Promise<void>((done) => server.close(() => done())));
 
 beforeEach(() => {
+  serverBuild = null;
   issues = [];
   wipLimits = {};
   taskParents = new Map();
@@ -314,5 +319,67 @@ describe('DoD-Bausteine und Automatik', () => {
     const result = await cli(['move', '42', 'done']);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /DoD: Doku nachgeführt/);
+  });
+});
+
+describe('Hinweis auf eine veraltete CLI', () => {
+  // Ein Aufruf, der die Agenten-API liest: move prüft das WIP-Limit über /api/agent/project.
+  const moveWithLimit = (env: Record<string, string | undefined>) => {
+    issues = [doing(1), todo(3)];
+    wipLimits = { doing: 3 };
+    return cli(['move', '3', 'doing', '--dry-run'], env);
+  };
+
+  it('weist hin, wenn der Server einen anderen Stand hat', async () => {
+    serverBuild = 'f283b93';
+    const result = await moveWithLimit({ TAKTLINE_CLI_BUILD: '1e46b43' });
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /Taktline läuft mit Stand f283b93, diese CLI ist von 1e46b43/);
+    assert.match(result.stderr, /npm run skill:install/);
+    // stdout bleibt reines JSON
+    assert.equal(JSON.parse(result.stdout).dryRun, true);
+  });
+
+  it('schweigt bei gleichem Stand, auch wenn der Server den vollen SHA meldet', async () => {
+    serverBuild = 'f283b93c0ffee1234567890abcdef1234567890a';
+    const result = await moveWithLimit({ TAKTLINE_CLI_BUILD: 'f283b93' });
+    assert.equal(result.code, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /skill:install/);
+  });
+
+  it('schweigt bei lokalem Stand, aus dem Repo oder ohne SHA vom Server', async () => {
+    for (const [cliBuild, build] of [
+      ['1e46b43-dirty', 'f283b93'],
+      [undefined, 'f283b93'],
+      ['1e46b43', null],
+      ['1e46b43', 'unknown'],
+    ] as const) {
+      serverBuild = build;
+      const result = await moveWithLimit({ TAKTLINE_CLI_BUILD: cliBuild });
+      assert.equal(result.code, 0, result.stderr);
+      assert.doesNotMatch(result.stderr, /skill:install/, `CLI ${cliBuild}, Server ${build}`);
+    }
+  });
+
+  it('version zeigt beide Stände', async () => {
+    serverBuild = 'f283b93';
+    const old = await cli(['version'], { TAKTLINE_CLI_BUILD: '1e46b43' });
+    assert.equal(old.code, 0, old.stderr);
+    const parsed = JSON.parse(old.stdout);
+    assert.deepEqual({ cli: parsed.cli, server: parsed.server, current: parsed.current }, { cli: '1e46b43', server: 'f283b93', current: false });
+    assert.match(parsed.hint, /skill:install/);
+
+    const same = JSON.parse((await cli(['version'], { TAKTLINE_CLI_BUILD: 'f283b93' })).stdout);
+    assert.equal(same.current, true);
+    assert.equal(same.hint, undefined);
+
+    const dev = JSON.parse((await cli(['version'])).stdout);
+    assert.deepEqual({ cli: dev.cli, current: dev.current }, { cli: 'dev', current: null });
+  });
+
+  it('version ohne erreichbaren Server', async () => {
+    const result = await cli(['version'], { TAKTLINE_CLI_BUILD: '1e46b43', TAKTLINE_URL: 'http://127.0.0.1:1' });
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { cli: '1e46b43', server: null, current: null });
   });
 });

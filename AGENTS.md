@@ -223,6 +223,8 @@ Alles, was nur in der Taktline-DB liegt, erreicht die CLI über die Agenten-API 
 
 `move` liest dort auch die WIP-Limits und bricht ab, wenn die Zielspalte sie überschreiten würde (Übersteuern mit `--over-limit`). Die Web-App warnt beim Verschieben nur; Agenten sollen das Limit nicht still übergehen. Die Tests der CLI laufen mit `npm test` gegen einen nachgebauten GitLab- und Taktline-Server.
 
+`skill:install` brennt den Git-Stand in die CLI ein, und jede Antwort der Agenten-API trägt den Stand des Servers im Header `X-Taktline-Build`. Weichen sie ab, gibt die CLI einen Hinweis auf stderr aus: Nach einem Deploy ist dann `npm run skill:install` fällig. `version` zeigt beide Stände. Bei lokalen Änderungen (`-dirty`) oder beim Aufruf per `tsx` aus dem Repo prüft die CLI nicht.
+
 Zugangsdaten stehen in `~/.config/taktline/agent.env` (`GITLAB_URL`, `GITLAB_TOKEN`, für das Arbeitsjournal und die WIP-Prüfung auch `TAKTLINE_URL`). Das Zielprojekt kommt aus `GITLAB_PROJECT`, sonst aus `.taktline-project` im Repo (anlegen mit `link`), sonst aus einem Git-Remote auf dieser GitLab-Instanz. Ohne eindeutiges Projekt bricht die CLI ab.
 
 ### Mit `glab` CLI
